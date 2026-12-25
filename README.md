@@ -22,21 +22,26 @@ Jeu de tir à la troisième personne, en 3D low-poly sur le thème de la guerre 
 | Ordres d'escouade | 1 suivre, 2 tenir, 3 assaut | SUIVRE, TENIR, ASSAUT |
 | Pause | Échap | II |
 
-## Lancer le jeu
+Le menu principal donne accès au choix du mode et de la difficulté, aux commandes et aux options (sensibilité, volume, axe vertical, qualité graphique).
 
-Le jeu charge `models.json`, il lui faut donc un serveur web (l'ouvrir en `file://` ne suffit pas) :
+## Jouer
+
+En ligne : https://warlike-honor.pages.dev/
+
+Le site est servi par Cloudflare Pages depuis la racine de ce dépôt (branche `main`, sans commande de build) : chaque push sur `main` le met à jour.
+
+En local, le jeu charge `models.json`, il lui faut donc un serveur web (l'ouvrir en `file://` ne suffit pas) :
 
 ```bash
-cd docs
 python3 -m http.server 8000
 # puis ouvrir http://localhost:8000
 ```
 
-Le dossier `docs/` peut aussi être servi tel quel par GitHub Pages (Settings > Pages > branche `main`, dossier `/docs`). La page charge three.js r128 depuis cdnjs.
+La page charge three.js r128 depuis cdnjs.
 
 ## Contenu du dépôt
 
-- `docs/` : le jeu web. `index.html` (page et interface), `game.js` (logique), `models.json` (géométrie des modèles).
+- `index.html`, `game.js`, `models.json` : le jeu web (page et menus, logique, géométrie des modèles).
 - `models/` : les 17 modèles au format GLB (mètres, Y vers le haut, avant = +Z), la texture-palette partagée et la planche d'aperçu.
 - `tools/` : scripts Python qui génèrent les modèles.
 
@@ -46,7 +51,7 @@ Le dossier `docs/` peut aussi être servi tel quel par GitHub Pages (Settings > 
 pip install trimesh scipy pillow numpy
 cd tools
 python3 build_models.py      # écrit models/*.glb
-python3 export_web.py        # écrit docs/models.json
+python3 export_web.py        # écrit models.json
 python3 render_previews.py   # écrit models/apercu_modeles.png
 ```
 
