@@ -467,9 +467,64 @@ def tank():
     return m
 
 
+def helicopter():
+    m = Model("vehicle_attack_helicopter")
+    A, Dk = "olive", "olive_dark"
+    sec = [(-1.8, 0.7, 0.9, 2.3), (-0.5, 1.0, 0.6, 2.5), (1.4, 0.95, 0.6, 2.4), (2.8, 0.45, 0.9, 1.6)]
+    m.add(hull([(sx * w, y, z) for (z, w, y0, y1) in sec for sx in (-1, 1) for y in (y0, y1)]), A)
+    m.add(hull([(sx * w, y, z) for (z, w, y0, y1) in ((1.42, 0.83, 1.65, 2.46), (2.74, 0.48, 1.3, 1.74)) for sx in (-1, 1) for y in (y0, y1)]), "glass")
+    m.add(hull([(sx * w, y, z) for (z, w, y0, y1) in ((-1.7, 0.35, 1.55, 2.25), (-6.3, 0.12, 1.95, 2.25)) for sx in (-1, 1) for y in (y0, y1)]), Dk)
+    m.add(hull([(sx * 0.06, y, z) for sx in (-1, 1) for (z, y) in ((-5.6, 2.2), (-6.5, 2.2), (-6.9, 3.4), (-6.3, 3.4))]), A)
+    m.add(box(1.8, 0.06, 0.5), Dk, (0, 2.1, -5.6))
+    m.add(box(1.1, 0.45, 2.0), Dk, (0, 2.62, -0.4))
+    m.add(cyl(0.15, 0.15, 0.3), "gunmetal", (0, 2.8, 0))
+    m.add(box(3.2, 0.1, 0.7), Dk, (0, 1.2, 0.2))
+    for s in (1, -1):
+        m.add(cz(0.2, 0.2, 1.4, -0.5, 0.98, s * 1.45), "grey_dark")
+        m.add(cz(0.21, 0.05, 0.3, 0.9, 0.98, s * 1.45), "red_dark")
+        m.add(box(0.1, 0.08, 3.4), "gunmetal", (s * 0.95, 0.04, 0.4))
+        for z in (-0.6, 1.4):
+            m.add(box(0.07, 0.62, 0.07), "gunmetal", (s * 0.92, 0.36, z))
+    m.add(cz(0.05, 0.05, 0.8, 2.6, 0.75), "black")
+    m.add(box(0.5, 0.12, 0.03), "yellow", (0, 1.9, -3.2), (0, 90, 0))
+    m.grp = "rotor"; m.piv["rotor"] = (0, 3.12, 0)
+    m.add(cyl(0.25, 0.25, 0.12, center=True), "gunmetal", (0, 3.12, 0))
+    m.add(box(0.32, 0.04, 10.4), "gunmetal", (0, 3.14, 0))
+    m.add(box(10.4, 0.04, 0.32), "gunmetal", (0, 3.14, 0))
+    m.grp = "tail"; m.piv["tail"] = (0.2, 2.9, -6.5)
+    m.add(box(0.03, 1.7, 0.16), "gunmetal", (0.2, 2.9, -6.5))
+    m.add(box(0.03, 0.16, 1.7), "gunmetal", (0.2, 2.9, -6.5))
+    m.grp = "body"
+    return m
+
+
+def plane():
+    m = Model("vehicle_strike_plane")
+    A, Dk = "grey", "grey_dark"
+    sec = [(-5.5, 0.25, 1.5, 2.1), (-2.0, 0.6, 1.2, 2.4), (2.0, 0.6, 1.2, 2.3), (5.2, 0.2, 1.5, 1.9)]
+    m.add(hull([(sx * w, y, z) for (z, w, y0, y1) in sec for sx in (-1, 1) for y in (y0, y1)]), A)
+    m.add(hull([(sx * 0.4, y, z) for sx in (-1, 1) for (z, y) in ((1.2, 2.3), (3.0, 2.25), (2.6, 2.85), (1.6, 2.9))]), "glass")
+    for s in (1, -1):
+        m.add(hull([(s * x, y, z) for (x, z0, z1) in ((0.5, -0.8, 1.4), (5.5, -0.9, 0.2)) for z in (z0, z1) for y in (1.55, 1.7)]), A)
+        m.add(hull([(s * x, y, z) for (x, z0, z1) in ((0.0, -5.3, -4.3), (2.2, -5.4, -4.8)) for z in (z0, z1) for y in (1.9, 1.98)]), Dk)
+        m.add(cz(0.45, 0.45, 2.4, -3.4, 2.5, s * 1.1, n=8), Dk)
+        m.add(cz(0.36, 0.36, 0.04, -1.0, 2.5, s * 1.1, n=8), "black")
+        m.add(cz(0.18, 0.18, 1.4, -0.5, 1.36, s * 2.8), "olive_dark")
+        m.add(cz(0.18, 0.04, 0.3, 0.9, 1.36, s * 2.8), "olive_dark")
+        m.add(box(0.1, 1.1, 0.1), "gunmetal", (s * 1.6, 0.75, 0.0))
+        m.add(cyl(0.3, 0.3, 0.2, axis="x", center=True), "rubber", (s * 1.6, 0.3, 0.0))
+        m.add(box(0.9, 0.03, 0.5), "yellow", (s * 4.6, 1.71, -0.35))
+    m.add(hull([(sx * 0.06, y, z) for sx in (-1, 1) for (z, y) in ((-5.5, 2.0), (-4.0, 2.0), (-5.0, 3.6), (-5.6, 3.6))]), Dk)
+    m.add(box(0.1, 1.0, 0.1), "gunmetal", (0, 0.8, 3.2))
+    m.add(cyl(0.3, 0.3, 0.2, axis="x", center=True), "rubber", (0, 0.3, 3.2))
+    m.add(cz(0.06, 0.06, 0.7, 5.1, 1.56), "black")
+    return m
+
+
+
 BUILDERS = [lambda: soldier("player"), lambda: soldier("enemy"), lambda: soldier("heavy"),
             assault_rifle, smg, pistol, sniper, launcher, grenade, knife,
-            sandbags, barrier, crate, barrel, bunker, truck, tank]
+            sandbags, barrier, crate, barrel, bunker, truck, tank, helicopter, plane]
 
 if __name__ == "__main__":
     info = []

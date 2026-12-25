@@ -20,9 +20,23 @@ Jeu de tir à la troisième personne, en 3D low-poly sur le thème de la guerre 
 | Grenade | G | GREN. |
 | Courir | Maj | Pousser le stick à fond vers l'avant |
 | Ordres d'escouade | 1 suivre, 2 tenir, 3 assaut | SUIVRE, TENIR, ASSAUT |
+| Monter / sortir d'un véhicule | E | MONTER / SORTIR |
 | Pause | Échap | II |
 
 Le menu principal donne accès au choix du mode et de la difficulté, aux commandes et aux options (sensibilité, volume, axe vertical, qualité graphique).
+
+## Véhicules et appareils
+
+Les 4x4, les chars, les hélicoptères (sur les héliports) et les avions (sur la piste à l'est de la carte) sont pilotables.
+
+| Engin | Conduite | Armes |
+|---|---|---|
+| 4x4 | Z S accélérer et reculer, Q D tourner | Clic : mitrailleuse |
+| Char | Z S avancer et reculer, Q D pivoter | Clic ou G : obus |
+| Hélicoptère | Espace monter, C descendre, ZQSD se déplacer, la souris oriente | Clic : mitrailleuse, G : roquette |
+| Avion | Z S gaz, la souris dirige le nez | Clic : mitrailleuse, G : bombe |
+
+On ne peut sortir qu'à l'arrêt et au sol. Sur mobile, le stick conduit et des boutons ▲ ▼ règlent l'altitude de l'hélicoptère.
 
 ## Jouer
 
@@ -42,7 +56,7 @@ La page charge three.js r128 depuis cdnjs.
 ## Contenu du dépôt
 
 - `index.html`, `game.js`, `models.json` : le jeu web (page et menus, logique, géométrie des modèles).
-- `models/` : les 17 modèles au format GLB (mètres, Y vers le haut, avant = +Z), la texture-palette partagée et la planche d'aperçu.
+- `models/` : les 19 modèles au format GLB (mètres, Y vers le haut, avant = +Z), la texture-palette partagée et la planche d'aperçu.
 - `tools/` : scripts Python qui génèrent les modèles.
 
 ## Régénérer les modèles

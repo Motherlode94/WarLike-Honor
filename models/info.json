@@ -151,5 +151,23 @@
    3.2,
    9.35
   ]
+ },
+ {
+  "name": "vehicle_attack_helicopter",
+  "triangles": 428,
+  "size_m": [
+   10.4,
+   3.75,
+   12.55
+  ]
+ },
+ {
+  "name": "vehicle_strike_plane",
+  "triangles": 496,
+  "size_m": [
+   11.0,
+   3.58,
+   11.4
+  ]
  }
 ]
