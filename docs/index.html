@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Warlike Honor — prototype web</title>
+<meta name="claude:search" content="Warlike Honor est un prototype de jeu de tir à la troisième personne jouable dans le navigateur, en 3D low-poly sur le thème de la guerre moderne. Le joueur dirige un soldat au clavier et à la souris sur ordinateur ou avec des commandes tactiles sur mobile, tire au fusil d'assaut, lance des grenades et repousse des vagues de soldats ennemis en mode survie, ou commande une escouade pour capturer des secteurs en mode ligne de front, sur une carte avec bunkers, sacs de sable et véhicules. Jeu de tir TPS, shooter militaire, survie par vagues.">
+<link href="https://fonts.googleapis.com/css2?family=Saira+Stencil+One&family=Saira+Condensed:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#14160f;--panel:rgba(20,22,15,.72);--bone:#ece6d2;--amber:#e3b23c;--blood:#c23b2e;--olive:#6a7745}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;background:var(--ink);color:var(--bone);font-family:"Saira Condensed","Arial Narrow",Arial,sans-serif;font-weight:500;user-select:none}
+canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;display:block}
+.stencil{font-family:"Saira Stencil One","Saira Condensed",Impact,sans-serif;letter-spacing:.04em}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<style>
+#hud{position:fixed;inset:0;pointer-events:none;display:none}
+#cross{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px}
+#cross i{position:absolute;background:var(--bone);box-shadow:0 0 2px #000}
+#cross i:nth-child(1){left:12px;top:0;width:2px;height:8px}#cross i:nth-child(2){left:12px;bottom:0;width:2px;height:8px}
+#cross i:nth-child(3){top:12px;left:0;height:2px;width:8px}#cross i:nth-child(4){top:12px;right:0;height:2px;width:8px}
+#hit{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px 0 0 -15px;opacity:0;transform:rotate(45deg);transition:opacity .25s}
+#hit::before,#hit::after{content:"";position:absolute;background:var(--amber)}
+#hit::before{left:14px;top:0;width:2px;height:30px}#hit::after{top:14px;left:0;height:2px;width:30px}
+#hit.kill::before,#hit.kill::after{background:var(--blood)}
+.box{position:absolute;background:var(--panel);border-left:3px solid var(--amber);padding:8px 14px;font-size:17px;line-height:1.25}
+#tl{left:16px;top:16px}#tr{right:16px;top:16px;text-align:right;border-left:0;border-right:3px solid var(--amber)}
+#bl{left:16px;bottom:16px;width:240px}#br{right:16px;bottom:16px;text-align:right;border-left:0;border-right:3px solid var(--amber)}
+.big{font-size:38px;line-height:1}.dim{opacity:.65;font-size:14px;text-transform:uppercase;letter-spacing:.08em}
+#hpbar{height:10px;background:#0008;margin-top:6px}#hpfill{height:100%;width:100%;background:var(--olive)}
+#radar{position:absolute;left:50%;top:14px;margin-left:-60px;width:120px;height:120px;border-radius:50%;background:var(--panel);border:2px solid #ece6d244}
+#banner{position:absolute;left:0;right:0;top:24%;text-align:center;font-size:46px;opacity:0;transition:opacity .4s;text-shadow:0 2px 0 #000}
+#hurt{position:absolute;inset:0;box-shadow:inset 0 0 160px 40px var(--blood);opacity:0}
+#sectors{position:absolute;left:50%;top:142px;transform:translateX(-50%);display:flex;gap:5px}
+#sectors div{position:relative;width:38px;height:30px;line-height:26px;text-align:center;font-size:20px;background:var(--panel);border:2px solid #ece6d255;overflow:hidden}
+#sectors div.ally{background:var(--olive)}#sectors div.foe{background:var(--blood)}#sectors div.obj{border-color:var(--amber)}
+#sectors div i{position:absolute;left:0;bottom:0;height:5px;background:var(--bone)}#sectors div i.neg{background:#000}
+#squad{left:16px;top:50%;transform:translateY(-50%);width:200px}
+#squad .row{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:16px}
+#squad .row span{width:62px}#squad .row b{flex:1;height:7px;background:#0008}#squad .row b i{display:block;height:100%;background:var(--olive)}
+#squad .row.down{opacity:.45}
+#order{color:var(--amber)}
+/* compact HUD: phones, small windows, touch play */
+.compact .box{font-size:13px;padding:5px 9px;border-width:2px}.compact .big{font-size:24px}.compact .dim{font-size:11px}
+.compact #tl{left:8px;top:8px}.compact #tr{right:8px;top:8px}
+.compact #radar{width:84px;height:84px;margin-left:-42px;top:8px}.compact #sectors{top:98px}
+.compact #sectors div{width:30px;height:24px;line-height:20px;font-size:16px}
+.compact #squad{top:132px;transform:none;left:8px;width:132px}.compact #squad .row{font-size:13px;margin-top:3px}.compact #squad .row span{width:48px}
+.compact #squad>.dim:last-child{display:none}
+.compact #bl{left:50%;bottom:8px;width:150px;margin-left:-75px}.compact #br{right:8px;top:64px;bottom:auto}
+.compact #banner{font-size:26px;top:30%}
+.touch #bl{bottom:calc(8px + env(safe-area-inset-bottom,0px))}
+@media (max-width:480px){.compact #tl .big{font-size:19px}.compact #objTxt{font-size:9px;letter-spacing:0}.compact #br{top:130px}.compact #bl{left:8px;margin-left:0;width:130px}}
+@media (max-height:520px){.compact #squad{top:170px}}
+</style>
+<div id="hud">
+  <div id="hurt"></div>
+  <div id="cross"><i></i><i></i><i></i><i></i></div><div id="hit"></div>
+  <canvas id="radar" width="120" height="120"></canvas>
+  <div class="box" id="tl">
+    <div id="tlS"><div class="dim">Vague</div><div class="big stencil" id="wave">1</div><div class="dim"><span id="left">0</span> ennemis restants</div></div>
+    <div id="tlF" style="display:none"><div class="dim">Renforts</div><div class="big stencil"><span id="tkA" style="color:#a9bb7a">80</span><span style="font-size:20px;opacity:.7"> contre </span><span id="tkE" style="color:#e0685c">80</span></div><div class="dim" id="objTxt">Objectif : secteur C</div></div>
+  </div>
+  <div id="sectors" class="stencil" style="display:none"></div>
+  <div class="box" id="squad" style="display:none"><div class="dim">Escouade — <span id="order">suivre</span></div><div id="sqRows"></div><div class="dim" style="margin-top:8px">1 suivre · 2 tenir · 3 assaut</div></div>
+  <div class="box" id="tr"><div class="dim">Score</div><div class="big stencil" id="score">0</div><div class="dim" id="bestLine">Record <span id="best">0</span></div></div>
+  <div class="box" id="bl"><div class="dim">Santé</div><div class="big stencil" id="hp">100</div><div id="hpbar"><div id="hpfill"></div></div></div>
+  <div class="box" id="br"><div class="dim">Fusil d'assaut</div><div class="big stencil"><span id="ammo">30</span><span style="font-size:20px;opacity:.7"> / <span id="res">120</span></span></div><div class="dim">Grenades <span id="nades">3</span></div></div>
+  <div id="banner" class="stencil"></div>
+</div>
+
+<style>
+#menu{position:fixed;inset:0;display:flex;touch-action:pan-y;background:radial-gradient(ellipse at center,rgba(20,22,15,.55),rgba(20,22,15,.94));padding:20px;overflow:auto}
+#card{max-width:560px;width:100%;margin:auto;border-top:4px solid var(--amber);border-bottom:4px solid var(--amber);padding:26px 8px;text-align:center}
+#card h1{margin:0;font-size:clamp(40px,9vw,72px);line-height:.95;font-weight:400}
+#card h1 span{color:var(--amber)}
+#sub{margin:10px 0 20px;font-size:19px;opacity:.85}
+#keys,#keysT{grid-template-columns:auto 1fr;gap:6px 16px;text-align:left;max-width:380px;margin:0 auto 24px;font-size:17px}
+#keys b,#keysT b{color:var(--amber);font-weight:700}
+#keys{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;text-align:left;max-width:380px;margin:0 auto 24px;font-size:17px}
+#keys b{color:var(--amber);font-weight:700;white-space:nowrap}
+#btns{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+#btns button{font:inherit;font-size:24px;padding:10px 26px;background:var(--amber);color:var(--ink);border:0;cursor:pointer}
+#btns button:hover,#btns button:focus-visible{background:var(--bone);outline:0}
+#btns button small{display:block;font-family:"Saira Condensed","Arial Narrow",Arial,sans-serif;font-size:14px;letter-spacing:0;opacity:.8}
+#resume{flex-basis:100%;max-width:330px}
+#note{margin-top:16px;font-size:14px;opacity:.6}
+#keysT{display:none}.touch #keys{display:none}.touch #keysT{display:grid}
+@media (max-width:600px),(max-height:520px){#card{padding:14px 4px}#sub{margin:6px 0 12px;font-size:16px}#keys,#keysT{font-size:14px;gap:3px 12px;margin-bottom:14px}#btns button{font-size:19px;padding:8px 16px}}
+</style>
+<style>
+#touch{position:fixed;inset:0;display:none;touch-action:none}
+.touch #touch.on{display:block}
+#touch button{position:absolute;border:2px solid #ece6d288;background:var(--panel);color:var(--bone);font:inherit;font-size:13px;letter-spacing:.06em;border-radius:50%;padding:0;touch-action:none}
+#touch button.act{background:var(--amber);color:var(--ink)}
+#tFire{right:22px;bottom:64px;width:88px;height:88px;border-color:var(--amber)!important;font-size:16px!important}
+#tReload{right:126px;bottom:40px;width:58px;height:58px}#tNade{right:34px;bottom:168px;width:58px;height:58px}
+#tPause{left:50%;margin-left:52px;top:8px;width:38px;height:38px}
+#tOrders{position:absolute;right:10px;bottom:244px;display:none;gap:6px}#tOrders button{position:static;border-radius:4px;width:62px;height:36px}
+@media (max-height:520px){#tOrders{left:50%;right:auto!important;bottom:auto!important;top:128px;transform:translateX(-50%)}}
+#stick,#knob{position:absolute;border-radius:50%;pointer-events:none;display:none}
+#stick{width:116px;height:116px;margin:-58px 0 0 -58px;border:2px solid #ece6d266;background:#14160f44}
+#knob{width:52px;height:52px;margin:-26px 0 0 -26px;background:#ece6d2aa}
+</style>
+<div id="touch">
+  <div id="stick"></div><div id="knob"></div>
+  <button id="tFire" class="stencil" aria-label="Tirer">FEU</button>
+  <button id="tReload" aria-label="Recharger">RECH.</button>
+  <button id="tNade" aria-label="Lancer une grenade">GREN.</button>
+  <button id="tPause" aria-label="Pause">II</button>
+  <div id="tOrders"><button data-o="follow">SUIVRE</button><button data-o="hold">TENIR</button><button data-o="attack">ASSAUT</button></div>
+</div>
+
+<div id="menu">
+  <div id="card">
+    <h1 class="stencil">WARLIKE <span>HONOR</span></h1>
+    <div id="sub">Prototype web — choisissez un mode.</div>
+    <div id="keys">
+      <b>ZQSD / WASD</b><span>Se déplacer</span>
+      <b>Souris</b><span>Viser</span>
+      <b>Clic gauche</b><span>Tirer</span>
+      <b>R</b><span>Recharger</span>
+      <b>G</b><span>Lancer une grenade</span>
+      <b>Maj</b><span>Courir</span>
+      <b>1 / 2 / 3</b><span>Ordres d'escouade (ligne de front)</span>
+      <b>Échap</b><span>Pause</span>
+    </div>
+    <div id="keysT" class="keys">
+      <b>Pouce gauche</b><span>Se déplacer (poussez à fond vers l'avant pour courir)</span>
+      <b>Pouce droit</b><span>Glisser pour viser</span>
+      <b>FEU</b><span>Tirer — maintenez et glissez pour suivre la cible</span>
+      <b>RECH. / GREN.</b><span>Recharger, lancer une grenade</span>
+      <b>SUIVRE · TENIR · ASSAUT</b><span>Ordres d'escouade (ligne de front)</span>
+    </div>
+    <div id="btns">
+      <button id="resume" class="stencil" style="display:none">REPRENDRE</button>
+      <button id="mSurv" class="stencil">SURVIE<small>Seul contre des vagues d'ennemis</small></button>
+      <button id="mFront" class="stencil">LIGNE DE FRONT<small>Avec votre escouade, prenez les 5 secteurs</small></button>
+    </div>
+    <div id="note">Sur ordinateur : clavier et souris (sans capture de la souris, flèches gauche/droite pour tourner). Sur mobile : commandes tactiles, de préférence en mode paysage.</div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
