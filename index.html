@@ -35,6 +35,8 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
 #hpbar{height:10px;background:#0008;margin-top:6px}#hpfill{height:100%;width:100%;background:var(--olive)}
 #radar{position:absolute;left:50%;top:14px;margin-left:-60px;width:120px;height:120px;border-radius:50%;background:var(--panel);border:2px solid #ece6d244}
 #banner{position:absolute;left:0;right:0;top:24%;text-align:center;font-size:46px;opacity:0;transition:opacity .4s;text-shadow:0 2px 0 #000}
+#scope{position:absolute;inset:0;display:none;background:radial-gradient(circle at 50% 50%,transparent 0,transparent 33vmin,#000 33.4vmin);}
+#scope::before,#scope::after{content:"";position:absolute;background:#000}#scope::before{left:50%;top:17vmin;bottom:17vmin;width:1px}#scope::after{top:50%;left:calc(50% - 33vmin);right:calc(50% - 33vmin);height:1px}
 #prompt{position:absolute;left:0;right:0;bottom:24%;text-align:center;font-size:20px;font-weight:700;color:var(--amber);text-shadow:0 1px 0 #000,0 0 6px #000}
 #hurt{position:absolute;inset:0;box-shadow:inset 0 0 160px 40px var(--blood);opacity:0}
 #sectors{position:absolute;left:50%;top:142px;transform:translateX(-50%);display:flex;gap:5px}
@@ -68,12 +70,13 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
     <div id="tlF" style="display:none"><div class="dim">Renforts</div><div class="big stencil"><span id="tkA" style="color:#a9bb7a">80</span><span style="font-size:20px;opacity:.7"> contre </span><span id="tkE" style="color:#e0685c">80</span></div><div class="dim" id="objTxt">Objectif : secteur C</div></div>
   </div>
   <div id="sectors" class="stencil" style="display:none"></div>
-  <div class="box" id="squad" style="display:none"><div class="dim">Escouade — <span id="order">suivre</span></div><div id="sqRows"></div><div class="dim" style="margin-top:8px">1 suivre · 2 tenir · 3 assaut</div></div>
+  <div class="box" id="squad" style="display:none"><div class="dim">Escouade — <span id="order">suivre</span></div><div id="sqRows"></div><div class="dim" style="margin-top:8px">T suivre · Y tenir · U assaut</div></div>
   <div class="box" id="tr"><div class="dim">Score</div><div class="big stencil" id="score">0</div><div class="dim" id="bestLine">Record <span id="best">0</span></div></div>
   <div class="box" id="bl"><div class="dim">Santé</div><div class="big stencil" id="hp">100</div><div id="hpbar"><div id="hpfill"></div></div></div>
   <div class="box" id="br"><div class="dim" id="wname">Fusil d'assaut</div><div class="big stencil"><span id="ammo">30</span><span style="font-size:20px;opacity:.7"> / <span id="res">120</span></span></div><div class="dim">Grenades <span id="nades">3</span></div><div class="dim" id="vinfo"></div></div>
   <div id="banner" class="stencil"></div>
   <div id="prompt"></div>
+  <div id="scope"></div>
 </div>
 
 <style>
@@ -86,6 +89,7 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
 #tPause{left:50%;margin-left:52px;top:8px;width:38px;height:38px}
 #tUse{right:126px;bottom:168px;width:64px;height:64px;display:none;border-color:var(--amber)!important}
 #tUp,#tDn{right:200px;width:54px;height:54px;display:none;font-size:20px!important}#tUp{bottom:100px}#tDn{bottom:38px}
+#tCrouch,#tJump,#tAim,#tWeap{width:54px;height:54px}#tCrouch{right:200px;bottom:100px}#tJump{right:200px;bottom:38px}#tAim{right:128px;bottom:104px}#tWeap{right:200px;bottom:162px;border-radius:6px!important}
 #tOrders{position:absolute;right:10px;bottom:244px;display:none;gap:6px}#tOrders button{position:static;border-radius:4px;width:62px;height:36px}
 @media (max-height:520px){#tOrders{left:50%;right:auto!important;bottom:auto!important;top:128px;transform:translateX(-50%)}}
 /* phone held sideways (landscape): everything small and at the edges, thumbs keep the lower corners */
@@ -100,6 +104,7 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
 .land #tFire{right:18px;bottom:18px;width:78px;height:78px}.land #tReload{right:106px;bottom:12px;width:50px;height:50px}
 .land #tNade{right:18px;bottom:106px;width:50px;height:50px}.land #tUse{right:86px;bottom:80px;width:54px;height:54px}
 .land #tUp{right:152px;bottom:74px;width:46px;height:46px}.land #tDn{right:168px;bottom:14px;width:46px;height:46px}
+.land #tCrouch{right:152px;bottom:74px;width:46px;height:46px}.land #tJump{right:168px;bottom:14px;width:46px;height:46px}.land #tAim{right:76px;bottom:140px;width:50px;height:50px}.land #tWeap{right:134px;bottom:140px;width:52px;height:40px}
 .land #touch button{font-size:11px}.land #tFire{font-size:14px!important}
 .land #brand h1{font-size:34px}.land #brand h1 span{display:inline}.land .screen{margin-top:12px}.land .nav button{font-size:20px;padding:5px 14px}
 #rot{display:none;margin-top:10px;font-size:14px;color:var(--amber)}.touch:not(.land) #rot{display:block}
@@ -114,6 +119,10 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
   <button id="tNade" aria-label="Lancer une grenade">GREN.</button>
   <button id="tPause" aria-label="Pause">II</button>
   <button id="tUse" aria-label="Monter ou sortir">MONTER</button>
+  <button id="tAim" aria-label="Viser">VISER</button>
+  <button id="tCrouch" aria-label="S'accroupir">ACCR.</button>
+  <button id="tJump" aria-label="Sauter">SAUT</button>
+  <button id="tWeap" aria-label="Changer d'arme">FUSIL</button>
   <button id="tUp" aria-label="Monter en altitude">▲</button>
   <button id="tDn" aria-label="Descendre">▼</button>
   <div id="tOrders"><button data-o="follow">SUIVRE</button><button data-o="hold">TENIR</button><button data-o="attack">ASSAUT</button></div>
@@ -168,18 +177,20 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
 
     <div class="screen" data-s="controls">
       <h2>Clavier et souris</h2>
-      <div class="keys"><b>ZQSD / WASD</b><span>Se déplacer</span><b>Souris</b><span>Viser</span><b>Clic gauche</b><span>Tirer</span><b>R</b><span>Recharger</span><b>G</b><span>Lancer une grenade</span><b>Maj</b><span>Courir</span><b>1 / 2 / 3</b><span>Ordres d'escouade : suivre, tenir, assaut</span><b>Échap</b><span>Pause</span><b>Flèches</b><span>Tourner sans capture de la souris</span></div>
+      <div class="keys"><b>ZQSD / WASD</b><span>Se déplacer</span><b>Souris</b><span>Viser</span><b>Clic gauche</b><span>Tirer</span><b>Clic droit</b><span>Viser à l'épaule (lunette au fusil de précision)</span><b>1 à 5 / molette</b><span>Fusil, pistolet-mitrailleur, précision, lance-roquettes, pistolet</span><b>R</b><span>Recharger</span><b>G</b><span>Lancer une grenade</span><b>Maj</b><span>Courir</span><b>Espace</b><span>Sauter</span><b>C</b><span>S'accroupir (à couvert derrière les abris bas)</span><b>T / Y / U</b><span>Ordres d'escouade : suivre, tenir, assaut</span><b>Échap</b><span>Pause</span><b>Flèches</b><span>Tourner sans capture de la souris</span></div>
       <h2>Véhicules et appareils</h2>
       <div class="keys"><b>E</b><span>Monter ou sortir (à l'arrêt, au sol)</span><b>4x4 / char</b><span>Z S accélérer et reculer, Q D tourner ; clic : mitrailleuse ou obus</span><b>Hélicoptère</b><span>Espace monter, C descendre, ZQSD se déplacer ; clic : mitrailleuse, G : roquette</span><b>Avion</b><span>Z S gaz, la souris dirige le nez ; clic : mitrailleuse, G : bombe</span></div>
       <h2>Écran tactile</h2>
-      <div class="keys"><b>Pouce gauche</b><span>Se déplacer ; à fond vers l'avant pour courir</span><b>Pouce droit</b><span>Glisser pour viser</span><b>FEU</b><span>Tirer ; maintenir et glisser pour suivre la cible</span><b>RECH. / GREN.</b><span>Recharger, lancer une grenade</span><b>SUIVRE · TENIR · ASSAUT</b><span>Ordres d'escouade</span><b>MONTER / SORTIR</b><span>Apparaît près d'un véhicule ; ▲ ▼ pour l'altitude de l'hélicoptère</span></div>
+      <div class="keys"><b>Pouce gauche</b><span>Se déplacer ; à fond vers l'avant pour courir</span><b>Pouce droit</b><span>Glisser pour viser</span><b>FEU</b><span>Tirer ; maintenir et glisser pour suivre la cible</span><b>RECH. / GREN.</b><span>Recharger, lancer une grenade</span><b>VISER · ACCR. · SAUT</b><span>Viser à l'épaule, s'accroupir, sauter</span><b>Bouton d'arme</b><span>Passer à l'arme suivante</span><b>SUIVRE · TENIR · ASSAUT</b><span>Ordres d'escouade</span><b>MONTER / SORTIR</b><span>Apparaît près d'un véhicule ; ▲ ▼ pour l'altitude de l'hélicoptère</span></div>
       <div class="nav stencil"><button class="back" data-go="back">‹ RETOUR</button></div>
     </div>
 
     <div class="screen" data-s="options">
       <h2>Options</h2>
       <label class="opt">Sensibilité de la visée<input type="range" id="oSens" min="40" max="250" value="100"></label>
-      <label class="opt">Volume<input type="range" id="oVol" min="0" max="100" value="80"></label>
+      <label class="opt">Volume des effets<input type="range" id="oVol" min="0" max="100" value="80"></label>
+      <label class="opt">Volume de la musique<input type="range" id="oMus" min="0" max="100" value="50"></label>
+      <label class="opt"><input type="checkbox" id="oVoice" checked>Voix radio pour les annonces</label>
       <label class="opt"><input type="checkbox" id="oInv">Inverser l'axe vertical</label>
       <h2>Qualité graphique</h2>
       <div class="seg"><button data-q="low">Basse (sans ombres)</button><button data-q="high">Haute</button></div>
@@ -207,7 +218,7 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
     </div>
 
     <div id="rot">Tournez le téléphone : le jeu est prévu pour le mode paysage.</div>
-    <div id="foot"><span id="err"></span>Warlike Honor · prototype 0.5</div>
+    <div id="foot"><span id="err"></span>Warlike Honor · prototype 0.6</div>
   </div>
 </div>
 
