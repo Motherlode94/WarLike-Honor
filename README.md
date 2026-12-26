@@ -36,6 +36,10 @@ Les 4x4, les chars, les hélicoptères (sur les héliports) et les avions (sur l
 | Hélicoptère | Espace monter, C descendre, ZQSD se déplacer, la souris oriente | Clic : mitrailleuse, G : roquette |
 | Avion | Z S gaz, la souris dirige le nez | Clic : mitrailleuse, G : bombe |
 
+Dans le 4x4 et le char, le joueur reste visible à la tourelle. L'escouade monte à bord du 4x4 et de l'hélicoptère quand elle suit le joueur. Chaque engin a un blindage et peut être détruit.
+
+Les deux camps ont aussi leurs propres engins conduits par l'IA : char, 4x4 armé et hélicoptère en Ligne de front, et renforts motorisés ennemis à partir de la vague 3 en Survie.
+
 On ne peut sortir qu'à l'arrêt et au sol. Sur mobile, le stick conduit et des boutons ▲ ▼ règlent l'altitude de l'hélicoptère.
 
 ## Jouer

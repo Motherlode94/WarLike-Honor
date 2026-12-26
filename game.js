@@ -30,11 +30,12 @@
     m.box = box;
     MODELS[m.name] = m;
   }
-  function make(name) {
+  const MAT_E = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0x9c6660 }), MAT_W = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0x3a3632 });
+  function make(name, mat) {
     const m = MODELS[name], root = new THREE.Group();
     root.parts = {};
     m.groups.forEach((g, i) => {
-      const mesh = new THREE.Mesh(m.geoms[i], MAT);
+      const mesh = new THREE.Mesh(m.geoms[i], mat || MAT);
       mesh.position.set(g.p[0], g.p[1], g.p[2]);
       mesh.castShadow = true; mesh.receiveShadow = true;
       root.add(mesh); root.parts[g.n] = mesh;
@@ -85,10 +86,10 @@
   // ---------- world props and colliders ----------
   // Drivable machines. R = collision radius, h = height, cam = [camera height, camera distance], armor = share of damage that reaches the player.
   const VEH = {
-    vehicle_tactical_4x4: { kind: 'car', name: '4x4 tactique', R: 1.7, h: 2.0, cam: [3.4, 9], armor: 0.45 },
-    vehicle_battle_tank: { kind: 'tank', name: 'Char', R: 2.6, h: 2.1, cam: [4.6, 12], armor: 0.12 },
-    vehicle_attack_helicopter: { kind: 'heli', name: 'Hélicoptère', R: 2.6, h: 3.2, cam: [5.2, 16], armor: 0.5 },
-    vehicle_strike_plane: { kind: 'plane', name: 'Avion', R: 3.2, h: 3.2, cam: [5.6, 18], armor: 0.5 },
+    vehicle_tactical_4x4: { kind: 'car', name: '4x4 tactique', R: 1.7, h: 2.0, cam: [3.4, 9], armor: 0.45, hp: 450, seats: 4, seat: [0, 0.78, -0.2] },
+    vehicle_battle_tank: { kind: 'tank', name: 'Char', R: 2.6, h: 2.1, cam: [4.6, 12], armor: 0.12, hp: 1600, seats: 0, seat: [0.45, 0.8, -0.6] },
+    vehicle_attack_helicopter: { kind: 'heli', name: 'Hélicoptère', R: 2.6, h: 3.2, cam: [5.2, 16], armor: 0.5, hp: 550, seats: 4 },
+    vehicle_strike_plane: { kind: 'plane', name: 'Avion', R: 3.2, h: 3.2, cam: [5.6, 18], armor: 0.5, hp: 450, seats: 0 },
   };
   const vehicles = [];
   const obstacles = [], barrels = [];
@@ -99,7 +100,7 @@
     if (quarter % 2) { const t = sx; sx = sz; sz = t; }
     const ob = { min: [x - sx / 2, 0, z - sz / 2], max: [x + sx / 2, size ? size[2] : b.max.y, z + sz / 2], obj: o };
     obstacles.push(ob);
-    if (VEH[name]) { o.rotation.order = 'YXZ'; vehicles.push({ D: VEH[name], obj: o, ob, yaw: o.rotation.y, home: [x, z, o.rotation.y], speed: 0, vx: 0, vz: 0, pitch: 0 }); }
+    if (VEH[name]) { o.rotation.order = 'YXZ'; vehicles.push({ D: VEH[name], hp: VEH[name].hp, obj: o, ob, yaw: o.rotation.y, home: [x, z, o.rotation.y], speed: 0, vx: 0, vz: 0, pitch: 0 }); }
     return ob;
   }
   const LAYOUT = [
@@ -268,6 +269,10 @@
     rifle: { model: 'soldier_enemy_rifleman', weapon: 'weapon_smg', hp: 100, speed: 3.4, dmg: 7, rate: 0.55, range: 34, w: 0.32, score: 100 },
     heavy: { model: 'soldier_enemy_heavy', weapon: 'weapon_assault_rifle', hp: 260, speed: 2.2, dmg: 11, rate: 0.4, range: 30, w: 0.40, score: 300 },
     ally: { model: 'soldier_player', weapon: 'weapon_assault_rifle', hp: 110, speed: 3.5, dmg: 7, rate: 0.5, range: 34, w: 0.32, score: 0 },
+    // AI-crewed machines. bullet / boom = share of bullet and blast damage they take; fly = cruising height.
+    vcar: { veh: 'car', model: 'vehicle_tactical_4x4', hp: 350, speed: 9, dmg: 6, rate: 0.16, range: 46, w: 1.3, hh: 2.2, rad: 2.0, turn: 1.6, bullet: 0.35, boom: 1.5, score: 300 },
+    vtank: { veh: 'tank', model: 'vehicle_battle_tank', hp: 900, speed: 5, dmg: 110, rate: 3.6, range: 62, w: 1.9, hh: 2.3, rad: 2.8, turn: 0.8, bullet: 0.05, boom: 1.6, score: 500 },
+    vheli: { veh: 'heli', model: 'vehicle_attack_helicopter', hp: 450, speed: 15, dmg: 6, rate: 0.2, range: 76, w: 1.7, hh: 3.1, rad: 3, turn: 1.5, bullet: 0.5, boom: 2, fly: 24, score: 600 },
     squad: { model: 'soldier_player', weapon: 'weapon_assault_rifle', hp: 150, speed: 4.6, dmg: 8, rate: 0.45, range: 36, w: 0.32, score: 0 },
   };
   const SNAME = 'ABCDE', SRAD = 12, SQUAD_NAMES = ['Renard', 'Loup', 'Faucon', 'Ours'];
@@ -369,13 +374,14 @@
   // ---------- units ----------
   function newUnit(kind, team, x, z) {
     const T = TYPES[kind];
-    const u = { T, kind, team, hp: T.hp, alive: true, obj: soldier(T.model, T.weapon), pos: new THREE.Vector3(x, 0, z), goal: new THREE.Vector3(x, 0, z),
-      fire: 1 + Math.random(), side: 1, sideT: 0, dead: 0, yaw: team ? Math.PI : 0, target: null, thinkT: Math.random() * 0.3, squad: kind === 'squad', role: 'atk',
+    const u = { T, kind, team, hp: T.hp, alive: true, obj: T.veh ? make(T.model, team ? MAT_E : MAT) : soldier(T.model, T.weapon), pos: new THREE.Vector3(x, T.fly || 0, z), goal: new THREE.Vector3(x, 0, z),
+      fire: 1 + Math.random(), side: 1, sideT: 0, dead: 0, yaw: team ? Math.PI : 0, target: null, thinkT: Math.random() * 0.3, squad: kind === 'squad', role: 'atk', aboard: false, id: units.length,
       off: new THREE.Vector3((Math.random() - .5) * 11, 0, (Math.random() - .5) * 11), hold: new THREE.Vector3() };
+    if (T.veh) u.obj.rotation.order = 'YXZ';
     if (u.squad) {
       const mk = new THREE.Mesh(new THREE.OctahedronGeometry(0.08), new THREE.MeshBasicMaterial({ color: COL.amber })); mk.position.y = 2.1; u.obj.add(mk);
     }
-    collide(u.pos, 0.5); u.obj.position.copy(u.pos); scene.add(u.obj); units.push(u); return u;
+    if (!T.fly) collide(u.pos, T.rad || 0.5); u.obj.position.copy(u.pos); u.obj.rotation.y = u.yaw; scene.add(u.obj); units.push(u); return u;
   }
   function spawnPoint(team) {
     // reinforcements arrive 34 m behind their side's most forward held sector
@@ -384,12 +390,13 @@
   }
   function revive(u) {
     const s = spawnPoint(u.team);
-    u.pos.set(s.x + (Math.random() - .5) * 10, 0, s.z + (Math.random() - .5) * 6); collide(u.pos, 0.5);
-    u.hp = u.T.hp; u.alive = true; u.dead = 0; u.target = null; u.obj.rotation.x = 0; u.obj.position.copy(u.pos);
+    u.pos.set(s.x + (Math.random() - .5) * 14, u.T.fly || 0, s.z + (Math.random() - .5) * 8); if (!u.T.fly) collide(u.pos, u.T.rad || 0.5);
+    u.hp = u.T.hp; u.alive = true; u.dead = 0; u.target = null; u.aboard = false; u.obj.visible = true; u.obj.rotation.set(0, u.yaw, 0); u.obj.position.copy(u.pos);
+    if (u.T.veh) for (const k in u.obj.parts) u.obj.parts[k].material = u.team ? MAT_E : MAT;
     if (u.squad) squadHud();
   }
   function setGoal(u) {
-    if (MODE === 'surv') { u.goal.copy(player.pos); return; }
+    if (MODE === 'surv') { u.goal.copy(player.pos); u.goal.y = 0; return; }
     if (u.squad && order === 'follow') {
       const k = u.slot, ox = (k % 2 ? 1 : -1) * (2.6 + (k > 1 ? 2.0 : 0)), oz = k > 1 ? 0.5 : 2.5;   // beside the player, out of the camera's way
       u.goal.set(player.pos.x - Math.cos(player.yaw) * ox + Math.sin(player.yaw) * oz, 0, player.pos.z + Math.sin(player.yaw) * ox + Math.cos(player.yaw) * oz);
@@ -397,21 +404,26 @@
     }
     if (u.squad && order === 'hold') { u.goal.copy(u.hold); return; }
     const a = Math.min(4, front.a), b = Math.max(0, front.b);
+    if (u.T.fly) {   // helicopters circle their side's objective
+      const s = SECT[u.team === 0 ? a : b], ang = performance.now() / 1000 * 0.22 + u.id;
+      u.goal.set(s.x + Math.cos(ang) * 38, 0, s.z + Math.sin(ang) * 38); return;
+    }
     const i = u.team === 0 ? (u.role === 'def' && front.b < front.a ? b : a) : (u.role === 'def' && front.b < front.a ? a : b);
     u.goal.set(SECT[i].x + u.off.x, 0, SECT[i].z + u.off.z);
   }
   function think(u) {
     const range = u.T.range * 1.1; let cand = [];
-    const add = t => { if (t.alive && t.team !== u.team) { const d = t.pos.distanceTo(u.pos); if (d < range) cand.push([d, t]); } };
+    const add = t => { if (t.alive && !t.aboard && t.team !== u.team) { const d = t.pos.distanceTo(u.pos); if (d < range) cand.push([d, t]); } };
     if (u.team === 1) add(P);
     for (const t of units) add(t);
     cand.sort((x, y) => x[0] - y[0]); u.target = null;
-    chestA.copy(u.pos); chestA.y = 1.3;
+    chestA.copy(u.pos); chestA.y += u.T.veh ? 2.2 : 1.3;
     for (let i = 0; i < cand.length && i < 3; i++) { chestB.copy(cand[i][1].pos); chestB.y += 1.3; if (lineOfSight(chestA, chestB)) { u.target = cand[i][1]; break; } }
     setGoal(u);
   }
-  function damageUnit(u, d, byPlayer, head) {
-    if (!u.alive) return;
+  function damageUnit(u, d, byPlayer, head, boom) {
+    if (!u.alive || u.aboard) return;
+    if (u.T.veh) d *= boom ? u.T.boom : u.T.bullet;
     u.hp -= d;
     if (byPlayer) {
       const h = $('hit'); h.className = u.hp <= 0 ? 'kill' : ''; h.style.transition = 'none'; h.style.opacity = 1;
@@ -419,15 +431,20 @@
     }
     if (u.hp <= 0) {
       u.alive = false; u.dead = 0; u.target = null;
+      if (u.T.veh) { blast(u.pos, 6); sound('boom'); for (const k in u.obj.parts) u.obj.parts[k].material = MAT_W; }   // burnt-out wreck
       if (byPlayer) G.score += u.T.score + (head ? 50 : 0);
-      if (MODE === 'front') tickets[u.team] = Math.max(0, tickets[u.team] - 1);
+      if (MODE === 'front') tickets[u.team] = Math.max(0, tickets[u.team] - (u.T.veh ? 2 : 1));
       hud();
     }
     if (u.squad) squadHud();
   }
   function hurtPlayer(d, raw) {
     if (G.over || G.down > 0) return;
-    if (veh && !raw) d *= veh.D.armor;
+    if (veh && !raw) {   // the machine takes the hit; only part of it reaches the crew
+      veh.hp -= d;
+      if (veh.hp <= 0) return wreck(veh);
+      d *= veh.D.armor;
+    }
     G.hp -= d; G.sinceHit = 0; $('hurt').style.opacity = Math.min(0.9, 0.35 + d / 40);
     if (G.hp > 0) return;
     if (veh) exitVeh(true);
@@ -449,11 +466,16 @@
     player.pos.set(0, 0, 0); player.pitch = 0.05; player.obj.rotation.x = 0; sectorRoot.visible = false;
     $('hud').style.display = 'none'; menuRoot = 'main'; show('main');
   }
-  function explode(p, radius, dmg) {
+  function explode(p, radius, dmg) {   // a blast caused by the player (grenade, shell, rocket, bomb, barrel)
     blast(p, radius); sound('boom');
-    for (const e of units) { if (e.team !== 1 || !e.alive) continue; const d = e.pos.distanceTo(p); if (d < radius) damageUnit(e, dmg * (1 - d / radius) + 20, true, false); }
+    for (const e of units) { if (e.team !== 1 || !e.alive) continue; const d = e.pos.distanceTo(p) - (e.T.rad || 0); if (d < radius) damageUnit(e, dmg * (1 - Math.max(0, d) / radius) + 20, true, false, true); }
     const dp = player.pos.distanceTo(p); if (dp < radius) hurtPlayer(dmg * 0.45 * (1 - dp / radius));
     for (const b of barrels.slice()) if (b.hp > 0 && Math.hypot(b.x - p.x, b.z - p.z) < radius * 0.8) { b.hp = 0; setTimeout(() => popBarrel(b), 140); }
+  }
+  function shellHit(p, team, dmg) {   // a shell from an AI tank: hurts the other side around the impact
+    blast(p, 5); if (p.distanceTo(player.pos) < 90) sound('boom');
+    for (const e of units) { if (e.team === team || !e.alive) continue; const d = e.pos.distanceTo(p) - (e.T.rad || 0); if (d < 6) damageUnit(e, dmg * (1 - Math.max(0, d) / 6), false, false, true); }
+    if (team === 1 && P.alive) { const d = player.pos.distanceTo(p) - (veh ? veh.D.R : 0); if (d < 6) hurtPlayer(dmg * 0.6 * (1 - Math.max(0, d) / 6)); }
   }
   function popBarrel(b) {
     if (b.gone) return; b.gone = true;
@@ -467,6 +489,7 @@
     queue = [];
     for (let i = 0; i < 3 + n * 2; i++) queue.push('rifle');
     for (let i = 0; i < Math.floor(n / 2); i++) queue.splice(Math.floor(Math.random() * queue.length), 0, 'heavy');
+    if (n >= 3) queue.push('vcar'); if (n >= 5) queue.push('vtank'); if (n >= 7) queue.push('vheli');   // enemy machines join later waves
     if (n > 1) { G.res = Math.min(240, G.res + 90); G.nades = Math.min(5, G.nades + 1); }
     spawnT = 1.5; banner('VAGUE ' + n); hud();
   }
@@ -489,6 +512,9 @@
     for (let i = 0; i < 4; i++) { const u = newUnit('squad', 0, player.pos.x + (i % 2 ? 1 : -1) * (2.6 + (i > 1 ? 2 : 0)), player.pos.z + (i > 1 ? 0.5 : 2.5)); u.slot = i; }
     for (let i = 0; i < 6; i++) newUnit('ally', 0, SECT[1].x + (i - 2.5) * 3, SECT[1].z + 16).role = i < 4 ? 'atk' : 'def';
     for (let i = 0; i < 10; i++) newUnit(i % 5 === 4 ? 'heavy' : 'rifle', 1, SECT[3].x + (i - 4.5) * 2.6, SECT[3].z - 14 - (i % 2) * 3).role = i % 3 === 2 ? 'def' : 'atk';
+    // each side also fields a crewed tank, a gun truck and a helicopter
+    newUnit('vtank', 0, SECT[1].x + 14, SECT[1].z - 6); newUnit('vcar', 0, SECT[1].x - 16, SECT[1].z - 4); newUnit('vheli', 0, SECT[0].x, SECT[0].z);
+    newUnit('vtank', 1, SECT[3].x - 14, SECT[3].z + 6); newUnit('vcar', 1, SECT[3].x + 16, SECT[3].z + 4); newUnit('vheli', 1, SECT[4].x, SECT[4].z);
     banner('PRENEZ LE SECTEUR C'); hud(); squadHud();
   }
   function giveOrder(o) {
@@ -502,7 +528,7 @@
     SECT.forEach((s, i) => {
       if (i !== front.a && i !== front.b) return;
       let n = Math.hypot(player.pos.x - s.x, player.pos.z - s.z) < SRAD && P.alive ? 1 : 0;
-      for (const u of units) if (u.alive && Math.hypot(u.pos.x - s.x, u.pos.z - s.z) < SRAD) n += u.team === 0 ? 1 : -1;
+      for (const u of units) if (u.alive && !u.T.fly && !u.aboard && Math.hypot(u.pos.x - s.x, u.pos.z - s.z) < SRAD) n += u.team === 0 ? 1 : -1;
       if (!n) return;
       s.c = Math.max(-1, Math.min(1, s.c + Math.max(-0.12, Math.min(0.12, n * 0.03)) * dt));
       const o = s.c >= 1 ? 0 : s.c <= -1 ? 1 : s.owner;
@@ -537,8 +563,9 @@
     for (const o of obstacles) { if (veh && o === veh.ob) continue; const t = rayBox(_o, _d, o.min, o.max); if (t > near && t < bestT) { bestT = t; barrel = o.barrel || null; } }
     for (const e of units) {
       if (!e.alive || e.team !== 1) continue;
-      const w = e.T.w, x = e.pos.x, z = e.pos.z;
-      const tb = rayBox(_o, _d, [x - w, 0, z - w], [x + w, 1.52, z + w]), th = rayBox(_o, _d, [x - .15, 1.52, z - .15], [x + .15, 1.88, z + .15]);
+      if (e.aboard) continue;
+      const w = e.T.w, x = e.pos.x, y = e.pos.y, z = e.pos.z;
+      const tb = rayBox(_o, _d, [x - w, y, z - w], [x + w, y + (e.T.hh || 1.52), z + w]), th = e.T.veh ? Infinity : rayBox(_o, _d, [x - .15, 1.52, z - .15], [x + .15, 1.88, z + .15]);
       const t = Math.min(tb, th);
       if (t > near && t < bestT) { bestT = t; target = e; head = th <= tb; barrel = null; }
     }
@@ -579,19 +606,32 @@
   }
   function nearVeh() {
     let best = null, bd = 1e9;
-    for (const v of vehicles) { const d = Math.hypot(v.obj.position.x - player.pos.x, v.obj.position.z - player.pos.z); if (d < v.D.R + 3.2 && d < bd) { best = v; bd = d; } }
+    for (const v of vehicles) { if (v.dead) continue; const d = Math.hypot(v.obj.position.x - player.pos.x, v.obj.position.z - player.pos.z); if (d < v.D.R + 3.2 && d < bd) { best = v; bd = d; } }
     return best;
   }
   function syncOb(v) {
     const p = v.obj.position, R = v.D.R, o = v.ob;
     o.min[0] = p.x - R; o.max[0] = p.x + R; o.min[2] = p.z - R; o.max[2] = p.z + R; o.min[1] = p.y; o.max[1] = p.y + v.D.h;
   }
-  function enterVeh(v) { veh = v; player.obj.visible = false; firing = false; v.speed = v.vx = v.vz = 0; camDist = v.D.cam[1]; sec = 0; hud(); }
+  function enterVeh(v) {
+    veh = v; player.obj.visible = !!v.D.seat; firing = false; v.speed = v.vx = v.vz = 0; camDist = v.D.cam[1]; sec = 0;
+    let n = 0;   // the squad climbs in when it is following and close by
+    if (order === 'follow') for (const u of units) if (u.squad && u.alive && n < v.D.seats && u.pos.distanceTo(player.pos) < 30) { u.aboard = true; u.obj.visible = false; u.target = null; n++; }
+    if (n) banner('ESCOUADE À BORD'); hud();
+  }
   function exitVeh(force) {
     const v = veh, p = v.obj.position; veh = null; camDist = 3.3; player.obj.visible = true;
     if (force) { p.y = 0; v.pitch = 0; v.obj.rotation.x = v.obj.rotation.z = 0; }
     v.speed = v.vx = v.vz = 0; syncOb(v);
-    player.pos.set(p.x - Math.cos(v.yaw) * (v.D.R + 1.2), 0, p.z + Math.sin(v.yaw) * (v.D.R + 1.2)); collide(player.pos, 0.4); hud();
+    player.pos.set(p.x - Math.cos(v.yaw) * (v.D.R + 1.2), 0, p.z + Math.sin(v.yaw) * (v.D.R + 1.2)); collide(player.pos, 0.4);
+    let n = 0;
+    for (const u of units) if (u.aboard) { u.aboard = false; u.obj.visible = true; u.pos.set(p.x + Math.cos(v.yaw) * (v.D.R + 1.2) + (n % 2) * 1.2, 0, p.z - Math.sin(v.yaw) * (v.D.R + 1.2) + (n >> 1) * 1.4 - 0.7); collide(u.pos, 0.42); n++; }
+    hud();
+  }
+  function wreck(v) {   // the player's machine is destroyed: everyone bails out, the hulk stays where it fell
+    const p = v.obj.position.clone(); p.y = Math.max(0.5, p.y);
+    exitVeh(true); v.dead = true; v.obj.rotation.z = 0.12; for (const k in v.obj.parts) v.obj.parts[k].material = MAT_W;
+    blast(p, 8); sound('boom'); hurtPlayer(35, true); banner(v.D.name.toUpperCase() + ' DÉTRUIT');
   }
   function useKey() {   // E: get in the nearest machine, or get out
     if (!G.running || G.down > 0) return;
@@ -602,11 +642,16 @@
   }
   function resetVehicles() {
     veh = null; camDist = 3.3; player.obj.visible = true;
-    for (const v of vehicles) { v.obj.position.set(v.home[0], 0, v.home[1]); v.yaw = v.home[2]; v.obj.rotation.set(0, v.yaw, 0); v.speed = v.vx = v.vz = v.pitch = 0; syncOb(v); }
+    for (const v of vehicles) {
+      v.obj.position.set(v.home[0], 0, v.home[1]); v.yaw = v.home[2]; v.obj.rotation.set(0, v.yaw, 0); v.speed = v.vx = v.vz = v.pitch = 0; v.hp = v.D.hp;
+      if (v.dead) { v.dead = false; for (const k in v.obj.parts) v.obj.parts[k].material = MAT; }
+      syncOb(v);
+    }
   }
   function crash(v) {
     const p = v.obj.position.clone(); p.y = Math.max(0.5, p.y);
-    exitVeh(true); explode(p, 8, 120); hurtPlayer(50, true); banner('APPAREIL ÉCRASÉ');
+    v.hp = 0; exitVeh(true); v.dead = true; v.obj.rotation.z = 0.12; for (const k in v.obj.parts) v.obj.parts[k].material = MAT_W;
+    explode(p, 8, 120); hurtPlayer(50, true); banner('APPAREIL ÉCRASÉ');
   }
   const clampN = (x, a) => Math.max(-a, Math.min(a, x));
   function drive(dt, mx, mz) {
@@ -618,7 +663,7 @@
       v.yaw -= mx * (car ? 1.7 : 0.9) * dt * (car ? clampN(v.speed / 6, 1) : 1);
       p.x += Math.sin(v.yaw) * v.speed * dt; p.z += Math.cos(v.yaw) * v.speed * dt;
       const ax = p.x, az = p.z; collide(p, v.D.R, v.ob); if (Math.hypot(p.x - ax, p.z - az) > 1e-4) v.speed *= 0.6;
-      if (Math.abs(v.speed) > 4) for (const e of units) if (e.alive && e.team === 1 && Math.hypot(e.pos.x - p.x, e.pos.z - p.z) < v.D.R + 0.3) damageUnit(e, 300, true, false);
+      if (Math.abs(v.speed) > 4) for (const e of units) if (e.alive && e.team === 1 && !e.T.veh && Math.hypot(e.pos.x - p.x, e.pos.z - p.z) < v.D.R + 0.3) damageUnit(e, 300, true, false);
     } else if (k === 'heli') {
       const d = Math.atan2(Math.sin(player.yaw - v.yaw), Math.cos(player.yaw - v.yaw)); v.yaw += clampN(d, 1.8 * dt);
       const up = (keys.Space || T.up ? 1 : 0) - (keys.KeyC || keys.ControlLeft || T.dn ? 1 : 0);
@@ -699,6 +744,10 @@
     try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) { actx = null; }
     if (!touchMode) try { const p = canvas.requestPointerLock && canvas.requestPointerLock(); if (p && p.catch) p.catch(() => { }); } catch (e) { }
     $('touch').classList.add('on');
+    if (touchMode) try {   // on phones: go full screen and ask for landscape, where the browser allows it
+      const el = document.documentElement, p = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen ? el.webkitRequestFullscreen() : null;
+      if (p && p.then) p.then(() => { try { const l = screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'); if (l && l.catch) l.catch(() => { }); } catch (e) { } }).catch(() => { });
+    } catch (e) { }
     if (mode) { G.started = true; reset(mode); }
     $('menu').style.display = 'none'; $('hud').style.display = 'block'; G.running = true; last = performance.now();
   }
@@ -719,7 +768,10 @@
 
   // ---------- touch controls (phones and tablets) ----------
   // Left thumb = movement stick (appears where the thumb lands), right thumb = look; FEU can be held and dragged to aim.
-  function compact() { document.body.classList.toggle('compact', touchMode || window.innerWidth < 820 || window.innerHeight < 520); }
+  function compact() {
+    document.body.classList.toggle('compact', touchMode || window.innerWidth < 820 || window.innerHeight < 520);
+    document.body.classList.toggle('land', touchMode && window.innerWidth > window.innerHeight);   // phone held sideways: its own layout
+  }
   compact();
   window.addEventListener('touchstart', () => { touchMode = true; document.body.classList.add('touch'); compact(); if (touchMode) renderer.shadowMap.enabled = true; }, { once: true, passive: true });
   const T = { move: null, look: null, ox: 0, oy: 0, lx: 0, ly: 0, up: false, dn: false }, touchEl = $('touch'), stickEl = $('stick'), knobEl = $('knob');
@@ -771,38 +823,62 @@
   let last = performance.now(), radarT = 0;
 
   function updateUnit(e, dt) {
+    const T = e.T, V = T.veh;
+    if (e.aboard) { if (veh) { e.pos.copy(veh.obj.position); e.pos.y = 0; } else { e.aboard = false; e.obj.visible = true; } return; }
     if (!e.alive) {
-      e.dead += dt; e.obj.rotation.x = -Math.min(1, e.dead / 0.35) * Math.PI / 2; e.obj.position.y = Math.min(1, e.dead / 0.35) * 0.18;
-      if (MODE === 'front') { if (e.dead > (e.squad ? 8 : 6) && tickets[e.team] > 0) revive(e); }
-      else if (e.dead > 5) { scene.remove(e.obj); e.gone = true; }
+      e.dead += dt;
+      if (V) { if (e.pos.y > 0) { e.pos.y = Math.max(0, e.pos.y - 18 * dt); e.obj.position.y = e.pos.y; e.obj.rotation.z += dt * 0.5; } }
+      else { e.obj.rotation.x = -Math.min(1, e.dead / 0.35) * Math.PI / 2; e.obj.position.y = Math.min(1, e.dead / 0.35) * 0.18; }
+      if (MODE === 'front') { if (e.dead > (V ? 32 : e.squad ? 8 : 6) && tickets[e.team] > 0) revive(e); }
+      else if (e.dead > (V ? 9 : 5)) { scene.remove(e.obj); e.gone = true; }
       return;
     }
     e.thinkT -= dt; if (e.thinkT <= 0) { e.thinkT = 0.3; think(e); }
-    const t = e.target && e.target.alive ? e.target : null;
+    const t = e.target && e.target.alive && !e.target.aboard ? e.target : null;
     tmp.subVectors(e.goal, e.pos); tmp.y = 0; const dg = tmp.length(); tmp.divideScalar(dg || 1);
     let dt2 = 1e9; if (t) dt2 = Math.hypot(t.pos.x - e.pos.x, t.pos.z - e.pos.z);
-    const stop = e.squad && order === 'follow' ? 1.2 : MODE === 'surv' ? 0 : 1.5;
-    const holdFire = t && dt2 < e.T.range * 0.55 && (MODE === 'surv' || dg < 9);
+    const stop = V ? (T.fly ? 4 : 7) : e.squad && order === 'follow' ? 1.2 : MODE === 'surv' ? 0 : 1.5;
+    const holdFire = t && dt2 < T.range * (V ? 0.4 : 0.55) && (MODE === 'surv' || dg < 9);
     let sp = 0;
     if (dg > stop && !holdFire) {
-      sp = e.T.speed * (t ? 0.55 : 1); if (e.squad && order === 'follow' && dg > 8) sp = 7.4;
+      sp = T.speed * (t && !V ? 0.55 : 1); if (e.squad && order === 'follow' && dg > 8) sp = 7.4;
+      if (V) {   // machines turn at a limited rate and only roll the way they face
+        const want = Math.atan2(tmp.x, tmp.z), d = Math.atan2(Math.sin(want - e.yaw), Math.cos(want - e.yaw));
+        e.yaw += Math.max(-T.turn * dt, Math.min(T.turn * dt, d)); sp *= Math.max(0, Math.cos(d));
+        tmp.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
+      }
       const bx = e.pos.x, bz = e.pos.z;
       e.pos.addScaledVector(tmp, Math.min(sp * dt, dg));
-      if (e.sideT > 0) { e.sideT -= dt; e.pos.x += -tmp.z * e.side * sp * dt * 1.2; e.pos.z += tmp.x * e.side * sp * dt * 1.2; }
-      collide(e.pos, 0.42);
-      if (Math.hypot(e.pos.x - bx, e.pos.z - bz) < sp * dt * 0.5 && e.sideT <= 0) { e.sideT = 1.2 + Math.random(); e.side = Math.random() < .5 ? 1 : -1; }
+      if (!T.fly) {
+        if (e.sideT > 0) { e.sideT -= dt; e.pos.x += -tmp.z * e.side * sp * dt * 1.2; e.pos.z += tmp.x * e.side * sp * dt * 1.2; }
+        collide(e.pos, T.rad || 0.42);
+        if (Math.hypot(e.pos.x - bx, e.pos.z - bz) < sp * dt * 0.5 && e.sideT <= 0) { e.sideT = 1.2 + Math.random(); e.side = Math.random() < .5 ? 1 : -1; }
+      }
     }
-    if (t) e.yaw = Math.atan2(t.pos.x - e.pos.x, t.pos.z - e.pos.z); else if (sp > 0) e.yaw = Math.atan2(tmp.x, tmp.z);
-    e.obj.rotation.y = e.yaw; e.obj.position.copy(e.pos); animate(e.obj, sp, dt);
+    if (V) {
+      if (T.fly) { e.pos.y += (T.fly - e.pos.y) * Math.min(1, dt); e.obj.parts.rotor.rotation.y += dt * 26; e.obj.parts.tail.rotation.x += dt * 40; e.obj.rotation.x = sp / T.speed * 0.2; }
+    } else {
+      if (t) e.yaw = Math.atan2(t.pos.x - e.pos.x, t.pos.z - e.pos.z); else if (sp > 0) e.yaw = Math.atan2(tmp.x, tmp.z);
+      animate(e.obj, sp, dt);
+    }
+    e.obj.rotation.y = e.yaw; e.obj.position.copy(e.pos);
     e.fire -= dt;
     if (t && e.fire <= 0) {
-      e.fire = e.T.rate * (0.8 + Math.random() * 0.6) + (Math.random() < 0.25 ? 1.2 : 0);
-      const moving = t.isPlayer && playerSpeed > 5 ? 0.6 : 1, p = Math.max(0.06, 0.36 * (1 - dt2 / (e.T.range * 1.25))) * moving * (e.team === 1 ? DIFF[OPT.diff].acc : 1);
+      const aim = Math.atan2(t.pos.x - e.pos.x, t.pos.z - e.pos.z);
+      chestA.set(e.pos.x + Math.sin(aim) * (T.rad || 0.8), e.pos.y + (V ? (T.fly ? 0.8 : 2.2) : 1.3), e.pos.z + Math.cos(aim) * (T.rad || 0.8));
+      if (V === 'tank') {   // a shell lands near the target; the blast does the damage
+        e.fire = T.rate * (0.85 + Math.random() * 0.3);
+        const miss = 1 + dt2 / 14; tgt.set(t.pos.x + (Math.random() - .5) * miss, t.pos.y + 0.3, t.pos.z + (Math.random() - .5) * miss);
+        tracer(chestA.clone(), tgt.clone(), e.team === 1); shellHit(tgt.clone(), e.team, T.dmg * (e.team === 1 ? DIFF[OPT.diff].dmg : 1));
+        return;
+      }
+      e.fire = T.rate * (0.8 + Math.random() * 0.6) + (!V && Math.random() < 0.25 ? 1.2 : 0);
+      const moving = t.isPlayer && playerSpeed > 5 ? 0.6 : 1, p = Math.max(0.06, 0.36 * (1 - dt2 / (T.range * 1.25))) * moving * (e.team === 1 ? DIFF[OPT.diff].acc : 1);
       const hit = Math.random() < p;
       tgt.set(t.pos.x, t.pos.y + 1.3, t.pos.z); if (!hit) tgt.add(_d.set((Math.random() - .5) * 2.4, (Math.random() - .3) * 1.4, (Math.random() - .5) * 2.4));
-      chestA.set(e.pos.x + Math.sin(e.yaw) * 0.8, 1.3, e.pos.z + Math.cos(e.yaw) * 0.8); tracer(chestA.clone(), tgt.clone(), e.team === 1);
+      tracer(chestA.clone(), tgt.clone(), e.team === 1);
       if (e.pos.distanceTo(player.pos) < 40) sound('eshot');
-      if (hit) { if (t.isPlayer) hurtPlayer(e.T.dmg * DIFF[OPT.diff].dmg); else damageUnit(t, e.T.dmg * 2.4, false, false); }
+      if (hit) { if (t.isPlayer) hurtPlayer(T.dmg * DIFF[OPT.diff].dmg); else damageUnit(t, T.dmg * 2.4, false, false, false); }
     }
   }
 
@@ -825,16 +901,20 @@
       if (firing && G.cool <= 0) shoot();
     }
     playerSpeed = speed;
-    player.obj.position.copy(player.pos); player.obj.rotation.y = player.yaw; animate(player.obj, speed, dt);
+    if (veh && veh.D.seat) {   // the player stands in the roof turret (4x4) or the commander's hatch (tank) and turns with the aim
+      const s = veh.D.seat, c = Math.cos(veh.yaw), sn = Math.sin(veh.yaw);
+      player.obj.position.set(veh.obj.position.x + c * s[0] + sn * s[2], veh.obj.position.y + s[1], veh.obj.position.z - sn * s[0] + c * s[2]);
+      player.obj.rotation.y = player.yaw; animate(player.obj, 0, dt);
+    } else { player.obj.position.copy(player.pos); player.obj.rotation.y = player.yaw; animate(player.obj, speed, dt); }
     G.recoil = Math.max(0, G.recoil - dt * 1.6); G.sinceHit += dt;
     if (G.sinceHit > 5 && G.hp < 100 && G.hp > 0) { G.hp = Math.min(100, G.hp + 9 * dt); hud(); }
     $('hurt').style.opacity = Math.max(0, +$('hurt').style.opacity - dt * 1.4);
 
     for (const e of units) updateUnit(e, dt);
     for (let i = 0; i < units.length; i++) for (let j = i + 1; j < units.length; j++) {   // keep soldiers apart
-      const a = units[i], b = units[j]; if (!a.alive || !b.alive) continue;
-      const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz);
-      if (d < 0.9 && d > 1e-4) { const k = (0.9 - d) / d * 0.5; a.pos.x -= dx * k; a.pos.z -= dz * k; b.pos.x += dx * k; b.pos.z += dz * k; }
+      const a = units[i], b = units[j]; if (!a.alive || !b.alive || a.aboard || b.aboard || a.T.fly || b.T.fly) continue;
+      const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz), min = (a.T.rad || 0.45) + (b.T.rad || 0.45);
+      if (d < min && d > 1e-4) { const k = (min - d) / d * 0.5; a.pos.x -= dx * k; a.pos.z -= dz * k; b.pos.x += dx * k; b.pos.z += dz * k; }
     }
     units = units.filter(e => !e.gone);
 
@@ -890,13 +970,13 @@
       else { radar.beginPath(); radar.arc(60 + rx * k, 60 + ry * k, r, 0, 7); radar.fill(); }
     };
     if (MODE === 'front') { const o = SECT[Math.min(4, front.a)]; dot(o.x, o.z, '#e3b23c', 5, true); }
-    for (const e of units) if (e.alive) dot(e.pos.x, e.pos.z, e.team === 0 ? (e.squad ? '#e3b23c' : '#a9bb7a') : e.kind === 'heavy' ? '#ff8a30' : '#c23b2e', e.kind === 'heavy' ? 4 : e.team === 0 ? 2.5 : 3);
+    for (const e of units) if (e.alive && !e.aboard) dot(e.pos.x, e.pos.z, e.team === 0 ? (e.squad ? '#e3b23c' : '#a9bb7a') : e.kind === 'heavy' ? '#ff8a30' : '#c23b2e', e.T.veh ? 4 : e.kind === 'heavy' ? 4 : e.team === 0 ? 2.5 : 3, !!e.T.veh);
   }
 
   function vehHud() {   // boarding prompt, speed and altitude, touch buttons that only apply to machines
     const near = veh || G.down > 0 ? null : nearVeh();
     $('prompt').textContent = near && !touchMode ? 'E — monter : ' + near.D.name : '';
-    $('vinfo').textContent = veh ? Math.round(Math.abs(veh.speed) * 3.6) + ' km/h' + (veh.D.kind === 'heli' || veh.D.kind === 'plane' ? ' · alt. ' + Math.round(veh.obj.position.y) + ' m' : '') : '';
+    $('vinfo').textContent = veh ? 'Blindage ' + Math.max(0, Math.round(veh.hp / veh.D.hp * 100)) + ' % · ' + Math.round(Math.abs(veh.speed) * 3.6) + ' km/h' + (veh.D.kind === 'heli' || veh.D.kind === 'plane' ? ' · alt. ' + Math.round(veh.obj.position.y) + ' m' : '') : '';
     $('tUse').style.display = veh || near ? 'block' : 'none'; $('tUse').textContent = veh ? 'SORTIR' : 'MONTER';
     const h = veh && veh.D.kind === 'heli' ? 'block' : 'none'; $('tUp').style.display = h; $('tDn').style.display = h;
     $('tNade').textContent = veh ? (veh.D.kind === 'plane' ? 'BOMBE' : veh.D.kind === 'heli' ? 'ROQ.' : veh.D.kind === 'tank' ? 'OBUS' : '—') : 'GREN.';
@@ -908,7 +988,7 @@
     effects(dt); placeCamera(); renderer.render(scene, camera);
     if (!window.__manual) requestAnimationFrame(frame);
   }
-  window.__wh = { vehicles, useKey, veh: () => veh, G, player, frame, units: () => units, keys, SECT, front, tickets: () => tickets, setFiring: v => firing = v };
+  window.__wh = { vehicles, useKey, nextWave, enterVeh, veh: () => veh, G, player, frame, units: () => units, keys, SECT, front, tickets: () => tickets, setFiring: v => firing = v };
   hud();
   requestAnimationFrame(frame);
 })().catch(err => {
