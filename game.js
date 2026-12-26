@@ -301,7 +301,7 @@
     }
     p.x = Math.max(-lim, Math.min(lim, p.x)); p.z = Math.max(-lim, Math.min(lim, p.z));
   }
-  const _o = new THREE.Vector3(), _d = new THREE.Vector3();
+  const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _g = new THREE.Vector3();
   function lineOfSight(a, b) {
     _o.copy(a); _d.subVectors(b, a); const len = _d.length(); _d.divideScalar(len);
     for (let k = 1; k < 6; k++) { const t = k / 6; if (H(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t) > a.y + (b.y - a.y) * t) return false; }   // a hill in the way
@@ -432,6 +432,9 @@
     vcar: { veh: 'car', model: 'vehicle_tactical_4x4', hp: 350, speed: 9, dmg: 6, rate: 0.16, range: 46, w: 1.3, hh: 2.2, rad: 2.0, turn: 1.6, bullet: 0.35, boom: 1.5, score: 300 },
     vtank: { veh: 'tank', model: 'vehicle_battle_tank', hp: 900, speed: 5, dmg: 110, rate: 3.6, range: 62, w: 1.9, hh: 2.3, rad: 2.8, turn: 0.8, bullet: 0.05, boom: 1.6, score: 500 },
     vheli: { veh: 'heli', model: 'vehicle_attack_helicopter', hp: 450, speed: 15, dmg: 6, rate: 0.2, range: 76, w: 1.7, hh: 3.1, rad: 3, turn: 1.5, bullet: 0.5, boom: 2, fly: 24, score: 600 },
+    rpg: { model: 'soldier_enemy_rifleman', weapon: 'weapon_rocket_launcher', hp: 100, speed: 3.2, dmg: 7, rate: 0.9, range: 42, w: 0.32, score: 150, rpg: true },
+    arpg: { model: 'soldier_player', weapon: 'weapon_rocket_launcher', hp: 110, speed: 3.4, dmg: 7, rate: 0.9, range: 42, w: 0.32, score: 0, rpg: true },
+    vplane: { veh: 'plane', model: 'vehicle_strike_plane', hp: 400, speed: 42, dmg: 7, rate: 0.14, range: 95, w: 2.4, hh: 3.2, rad: 3.5, turn: 0.55, bullet: 0.5, boom: 2, fly: 46, score: 800 },
     squad: { model: 'soldier_player', weapon: 'weapon_assault_rifle', hp: 150, speed: 4.6, dmg: 8, rate: 0.45, range: 36, w: 0.32, score: 0 },
   };
   const SNAME = 'ABCDE', SRAD = 12, SQUAD_NAMES = ['Renard', 'Loup', 'Faucon', 'Ours'];
@@ -553,7 +556,8 @@
     const T = TYPES[kind];
     const u = { T, kind, team, hp: T.hp, alive: true, obj: T.veh ? make(T.model, team ? MAT_E : MAT) : soldier(T.model, T.weapon), pos: new THREE.Vector3(x, H(x, z) + (T.fly || 0), z), goal: new THREE.Vector3(x, 0, z),
       fire: 1 + Math.random(), side: 1, sideT: 0, dead: 0, yaw: team ? Math.PI : 0, target: null, thinkT: Math.random() * 0.3, squad: kind === 'squad', role: 'atk', aboard: false, id: units.length,
-      off: new THREE.Vector3((Math.random() - .5) * 11, 0, (Math.random() - .5) * 11), hold: new THREE.Vector3() };
+      off: new THREE.Vector3((Math.random() - .5) * 11, 0, (Math.random() - .5) * 11), hold: new THREE.Vector3(),
+      cover: new THREE.Vector3(), coverT: 0, fleeT: 0, fled: false, low: false, crewOf: null, board: null, passT: 0, bombT: 3 };
     if (T.veh) u.obj.rotation.order = 'YXZ';
     if (u.squad) {
       const mk = new THREE.Mesh(new THREE.OctahedronGeometry(0.08), new THREE.MeshBasicMaterial({ color: COL.amber })); mk.position.y = 2.1; u.obj.add(mk);
@@ -568,11 +572,18 @@
   function revive(u) {
     const s = spawnPoint(u.team);
     u.pos.set(s.x + (Math.random() - .5) * 14, 0, s.z + (Math.random() - .5) * 8); if (!u.T.fly) collide(u.pos, u.T.rad || 0.5); u.pos.y = H(u.pos.x, u.pos.z) + (u.T.fly || 0);
-    u.hp = u.T.hp; u.alive = true; u.dead = 0; u.target = null; u.aboard = false; u.obj.visible = true; u.obj.rotation.set(0, u.yaw, 0); u.obj.position.copy(u.pos);
+    u.hp = u.T.hp; u.alive = true; u.dead = 0; u.target = null; u.aboard = false; u.coverT = u.fleeT = 0; u.fled = u.low = false; u.crewOf = u.board = null; u.obj.scale.y = 1; u.obj.visible = true; u.obj.rotation.set(0, u.yaw, 0); u.obj.position.copy(u.pos);
     if (u.T.veh) for (const k in u.obj.parts) u.obj.parts[k].material = u.team ? MAT_E : MAT;
     if (u.squad) squadHud();
   }
   function setGoal(u) {
+    setGoalBase(u);
+    if (!u.T.veh && !u.squad && u.id % 3 === 0) {   // one soldier in three swings wide and comes in from the side
+      const dx = u.goal.x - u.pos.x, dz = u.goal.z - u.pos.z, d = Math.hypot(dx, dz);
+      if (d > 20) { const k = (u.id % 2 ? 1 : -1) * 15 / d; u.goal.x += -dz * k; u.goal.z += dx * k; }
+    }
+  }
+  function setGoalBase(u) {
     if (MODE === 'surv') { u.goal.copy(player.pos); u.goal.y = 0; return; }
     if (u.squad && order === 'follow') {
       const k = u.slot, ox = (k % 2 ? 1 : -1) * (2.6 + (k > 1 ? 2.0 : 0)), oz = k > 1 ? 0.5 : 2.5;   // beside the player, out of the camera's way
@@ -581,8 +592,9 @@
     }
     if (u.squad && order === 'hold') { u.goal.copy(u.hold); return; }
     const a = Math.min(4, front.a), b = Math.max(0, front.b);
-    if (u.T.fly) {   // helicopters circle their side's objective
+    if (u.T.fly) {   // helicopters circle their side's objective; planes fly straight at it and come round again
       const s = SECT[u.team === 0 ? a : b], ang = performance.now() / 1000 * 0.22 + u.id;
+      if (u.T.veh === 'plane') { u.goal.set(s.x, 0, s.z); return; }
       u.goal.set(s.x + Math.cos(ang) * 38, 0, s.z + Math.sin(ang) * 38); return;
     }
     const i = u.team === 0 ? (u.role === 'def' && front.b < front.a ? b : a) : (u.role === 'def' && front.b < front.a ? a : b);
@@ -590,18 +602,46 @@
   }
   function think(u) {
     const range = u.T.range * 1.1; let cand = [];
-    const add = t => { if (t.alive && !t.aboard && t.team !== u.team) { const d = t.pos.distanceTo(u.pos); if (d < range) cand.push([d, t]); } };
+    const add = t => { if (t.alive && !t.aboard && !t.crewOf && t.team !== u.team) { const d = t.pos.distanceTo(u.pos); if (d < range) cand.push([d, t]); } };
     if (u.team === 1) add(P);
     for (const t of units) add(t);
     cand.sort((x, y) => x[0] - y[0]); u.target = null;
     chestA.copy(u.pos); chestA.y += u.T.veh ? 2.2 : 1.3;
     for (let i = 0; i < cand.length && i < 3; i++) { chestB.copy(cand[i][1].pos); chestB.y += cand[i][1].isPlayer ? P.h : 1.3; if (lineOfSight(chestA, chestB)) { u.target = cand[i][1]; break; } }
     setGoal(u);
+    // a soldier with nothing to shoot at may take an empty 4x4 or tank standing nearby
+    if (!u.T.veh && !u.squad && !u.target && !u.board && Math.random() < 0.12 && units.filter(x => x.temp && x.alive && x.team === u.team).length < 2) {
+      for (const v of vehicles) if (!v.dead && !v.taken && v !== veh && (v.D.kind === 'car' || v.D.kind === 'tank') && Math.hypot(v.obj.position.x - u.pos.x, v.obj.position.z - u.pos.z) < 24
+        && !units.some(x => x.board === v)) { u.board = v; break; }
+    }
+  }
+  function seekCover(u) {   // run to the far side of the nearest solid object, away from whoever is shooting
+    const th = u.target ? u.target.pos : player.pos; let best = null, bd = 16;
+    for (const o of obstacles) {
+      if (o.air || o.max[1] - o.min[1] < 0.5) continue;
+      const cx = (o.min[0] + o.max[0]) / 2, cz = (o.min[2] + o.max[2]) / 2, d = Math.hypot(cx - u.pos.x, cz - u.pos.z);
+      if (d < bd && o.max[0] - o.min[0] < 14 && o.max[2] - o.min[2] < 14) { bd = d; best = o; }
+    }
+    if (!best) return;
+    const cx = (best.min[0] + best.max[0]) / 2, cz = (best.min[2] + best.max[2]) / 2, dx = cx - th.x, dz = cz - th.z, d = Math.hypot(dx, dz) || 1;
+    const half = Math.max(best.max[0] - best.min[0], best.max[2] - best.min[2]) / 2 + 0.8;
+    u.cover.set(cx + dx / d * half, 0, cz + dz / d * half); u.coverT = 5 + Math.random() * 3;
+  }
+  function commandeer(e, v) {   // the soldier becomes the crew of a parked machine, which turns into a unit of his side
+    const p = v.obj.position, u = newUnit(v.D.kind === 'car' ? 'vcar' : 'vtank', e.team, p.x, p.z);
+    u.temp = true; u.src = v; u.yaw = v.yaw; u.pos.set(p.x, p.y, p.z); u.role = e.role;
+    v.taken = true; v.obj.visible = false; v.obj.position.set(9999, 0, 9999); syncOb(v);
+    e.board = null; e.crewOf = u; e.obj.visible = false; e.target = null;
   }
   function damageUnit(u, d, byPlayer, head, boom) {
     if (!u.alive || u.aboard) return;
+    if (u.crewOf) return;
     if (u.T.veh) d *= boom ? u.T.boom : u.T.bullet;
     u.hp -= d;
+    if (!u.T.veh && u.hp > 0 && !u.aboard) {   // wounded soldiers fall back once; others look for cover
+      if (u.hp < u.T.hp * 0.3 && !u.fled && !u.squad) { u.fled = true; u.fleeT = 5; u.coverT = 0; }
+      else if (u.coverT <= 0 && u.fleeT <= 0 && !(u.squad && order === 'follow') && Math.random() < 0.6) seekCover(u);
+    }
     if (byPlayer) {
       const h = $('hit'); h.className = u.hp <= 0 ? 'kill' : ''; h.style.transition = 'none'; h.style.opacity = 1;
       requestAnimationFrame(() => { h.style.transition = ''; h.style.opacity = 0; });
@@ -610,6 +650,8 @@
       u.alive = false; u.dead = 0; u.target = null;
       if (u.T.veh) { blast(u.pos, 6); sound('boom'); for (const k in u.obj.parts) u.obj.parts[k].material = MAT_W; }   // burnt-out wreck
       if (byPlayer) G.score += u.T.score + (head ? 50 : 0);
+      if (u.team === 1 && !u.T.veh && Math.random() < 0.28) drop(u.pos, Math.random() < 0.5 ? 'med' : 'ammo');
+      if (u.temp && u.src) { u.src.dead = true; u.src.deadT = 0; }
       if (MODE === 'front') tickets[u.team] = Math.max(0, tickets[u.team] - (u.T.veh ? 2 : 1));
       hud();
     }
@@ -638,7 +680,7 @@
   function toMain() {   // leave the current game and return to the title menu
     for (const e of units) scene.remove(e.obj);
     for (const g of grenades) scene.remove(g.obj);
-    units = []; grenades.length = 0; queue = []; resetVehicles();
+    units = []; grenades.length = 0; queue = []; resetVehicles(); clearPickups();
     G.running = false; G.started = false; G.over = false; G.down = 0; firing = false;
     player.pos.set(0, 0, 0); player.pitch = 0.05; player.obj.rotation.x = 0; sectorRoot.visible = false;
     $('hud').style.display = 'none'; menuRoot = 'main'; show('main');
@@ -660,13 +702,44 @@
     explode(new THREE.Vector3(b.x, H(b.x, b.z) + 0.6, b.z), 6.5, 170);
   }
 
+  // ---------- supplies and pickups ----------
+  // Supply crates refill ammunition and health when the player walks up to them; fallen enemies sometimes leave a pack.
+  const supplies = [], pickups = [];
+  const pickGeo = new THREE.BoxGeometry(0.42, 0.28, 0.3), medMat = new THREE.MeshLambertMaterial({ color: 0xeeeae0 }), ammoMat = new THREE.MeshLambertMaterial({ color: 0xe3b23c }), crossMat = new THREE.MeshBasicMaterial({ color: 0xc23b2e });
+  function addSupply(x, z, sector) {
+    const y = H(x, z), o = make('prop_ammo_crate'); o.position.set(x, y, z); scene.add(o);
+    const mk = new THREE.Mesh(new THREE.OctahedronGeometry(0.28), new THREE.MeshBasicMaterial({ color: 0xe3b23c })); mk.position.set(0, 1.5, 0); o.add(mk);
+    supplies.push({ obj: o, mk, x, z, sector, cool: 0 });
+  }
+  function drop(pos, kind) {
+    const o = new THREE.Mesh(pickGeo, kind === 'med' ? medMat : ammoMat); o.position.set(pos.x, H(pos.x, pos.z) + 0.45, pos.z);
+    if (kind === 'med') { const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 0.32), crossMat), c2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.32), crossMat); o.add(c1, c2); }
+    scene.add(o); pickups.push({ obj: o, kind, life: 40 });
+  }
+  function clearPickups() { for (const p of pickups) scene.remove(p.obj); for (const sp of supplies) scene.remove(sp.obj); pickups.length = supplies.length = 0; }
+  function updateSupplies(dt) {
+    const foot = !veh && G.down <= 0;
+    for (const sp of supplies) {
+      sp.cool -= dt; const open = sp.cool <= 0 && (!sp.sector || sp.sector.owner === 0);
+      sp.mk.visible = open; sp.mk.rotation.y += dt * 2;
+      if (open && foot && Math.hypot(sp.x - player.pos.x, sp.z - player.pos.z) < 2.6) { sp.cool = 25; resupply(false); cw().ammo = cw().mag; G.hp = 100; tone(660, 0.12, 0.2, 'triangle'); tone(880, 0.18, 0.2, 'triangle', actx ? actx.currentTime + 0.1 : 0); banner('RAVITAILLÉ'); hud(); }
+    }
+    for (let i = pickups.length - 1; i >= 0; i--) {
+      const p = pickups[i]; p.life -= dt; p.obj.rotation.y += dt * 2.5;
+      const take = foot && Math.hypot(p.obj.position.x - player.pos.x, p.obj.position.z - player.pos.z) < 1.5;
+      if (take) { if (p.kind === 'med') G.hp = Math.min(100, G.hp + 40); else resupply(false); tone(p.kind === 'med' ? 520 : 700, 0.15, 0.2, 'triangle'); hud(); }
+      if (take || p.life <= 0) { scene.remove(p.obj); pickups.splice(i, 1); }
+    }
+    for (const v of vehicles) if (v.dead && v !== veh) { v.deadT = (v.deadT || 0) + dt; if (v.deadT > 45) restoreVeh(v); }   // wrecks are replaced at their parking spot
+  }
+
   // ---------- mode set-up ----------
   function nextWave() {
     G.wave++; const n = G.wave;
     queue = [];
     for (let i = 0; i < 3 + n * 2; i++) queue.push('rifle');
     for (let i = 0; i < Math.floor(n / 2); i++) queue.splice(Math.floor(Math.random() * queue.length), 0, 'heavy');
-    if (n >= 3) queue.push('vcar'); if (n >= 5) queue.push('vtank'); if (n >= 7) queue.push('vheli');   // enemy machines join later waves
+    if (n >= 3) queue.push('vcar', 'rpg'); if (n >= 5) queue.push('vtank', 'rpg'); if (n >= 7) queue.push('vheli'); if (n >= 9) queue.push('vplane');   // enemy machines and rocket soldiers join later waves
     if (n > 1) resupply(false);
     spawnT = 1.5; banner('VAGUE ' + n); hud();
   }
@@ -682,17 +755,20 @@
     Object.assign(G, { over: false, hp: 100, nades: 3, wave: 0, score: 0, reload: 0, cool: 0, sinceHit: 9, recoil: 0, down: 0 });
     P.alive = true; player.yaw = 0; player.pitch = 0.05; player.obj.rotation.x = 0;
     setMode(mode);
-    if (mode === 'surv') { player.pos.set(0, 0, 0); nextWave(); return; }
+    clearPickups();
+    if (mode === 'surv') { player.pos.set(0, 0, 0); addSupply(3, 3, null); nextWave(); return; }
     tickets = [80, 80]; order = 'follow';
     SECT.forEach((s, i) => { s.owner = i < 2 ? 0 : i > 2 ? 1 : -1; s.c = i < 2 ? 1 : i > 2 ? -1 : 0; });
     frontLine(); paintSectors();
     player.pos.set(SECT[1].x, 0, SECT[1].z + 9);
     for (let i = 0; i < 4; i++) { const u = newUnit('squad', 0, player.pos.x + (i % 2 ? 1 : -1) * (2.6 + (i > 1 ? 2 : 0)), player.pos.z + (i > 1 ? 0.5 : 2.5)); u.slot = i; }
-    for (let i = 0; i < 6; i++) newUnit('ally', 0, SECT[1].x + (i - 2.5) * 3, SECT[1].z + 16).role = i < 4 ? 'atk' : 'def';
-    for (let i = 0; i < 10; i++) newUnit(i % 5 === 4 ? 'heavy' : 'rifle', 1, SECT[3].x + (i - 4.5) * 2.6, SECT[3].z - 14 - (i % 2) * 3).role = i % 3 === 2 ? 'def' : 'atk';
+    for (let i = 0; i < 6; i++) newUnit(i === 2 ? 'arpg' : 'ally', 0, SECT[1].x + (i - 2.5) * 3, SECT[1].z + 16).role = i < 4 ? 'atk' : 'def';
+    for (let i = 0; i < 10; i++) newUnit(i % 5 === 4 ? 'heavy' : i === 3 ? 'rpg' : 'rifle', 1, SECT[3].x + (i - 4.5) * 2.6, SECT[3].z - 14 - (i % 2) * 3).role = i % 3 === 2 ? 'def' : 'atk';
     // each side also fields a crewed tank, a gun truck and a helicopter
     newUnit('vtank', 0, SECT[1].x + 14, SECT[1].z - 6); newUnit('vcar', 0, SECT[1].x - 16, SECT[1].z - 4); newUnit('vheli', 0, SECT[0].x, SECT[0].z);
     newUnit('vtank', 1, SECT[3].x - 14, SECT[3].z + 6); newUnit('vcar', 1, SECT[3].x + 16, SECT[3].z + 4); newUnit('vheli', 1, SECT[4].x, SECT[4].z);
+    newUnit('vplane', 0, 0, -HALF + 20); newUnit('vplane', 1, 0, HALF - 20);
+    for (const sc of SECT) addSupply(sc.x - 6, sc.z + 5, sc);
     banner('PRENEZ LE SECTEUR C'); hud(); squadHud();
   }
   function giveOrder(o) {
@@ -706,7 +782,7 @@
     SECT.forEach((s, i) => {
       if (i !== front.a && i !== front.b) return;
       let n = Math.hypot(player.pos.x - s.x, player.pos.z - s.z) < SRAD && P.alive ? 1 : 0;
-      for (const u of units) if (u.alive && !u.T.fly && !u.aboard && Math.hypot(u.pos.x - s.x, u.pos.z - s.z) < SRAD) n += u.team === 0 ? 1 : -1;
+      for (const u of units) if (u.alive && !u.T.fly && !u.aboard && !u.crewOf && Math.hypot(u.pos.x - s.x, u.pos.z - s.z) < SRAD) n += u.team === 0 ? 1 : -1;
       if (!n) return;
       s.c = Math.max(-1, Math.min(1, s.c + Math.max(-0.12, Math.min(0.12, n * 0.03)) * dt));
       const o = s.c >= 1 ? 0 : s.c <= -1 ? 1 : s.owner;
@@ -745,7 +821,7 @@
     for (const o of obstacles) { if (veh && o === veh.ob) continue; const t = rayBox(_o, _d, o.min, o.max); if (t > near && t < bestT) { bestT = t; barrel = o.barrel || null; } }
     for (const e of units) {
       if (!e.alive || e.team !== 1) continue;
-      if (e.aboard) continue;
+      if (e.aboard || e.crewOf) continue;
       const w = e.T.w, x = e.pos.x, y = e.pos.y, z = e.pos.z;
       const tb = rayBox(_o, _d, [x - w, y, z - w], [x + w, y + (e.T.hh || 1.52), z + w]), th = e.T.veh ? Infinity : rayBox(_o, _d, [x - .15, y + 1.52, z - .15], [x + .15, y + 1.88, z + .15]);
       const t = Math.min(tb, th);
@@ -795,7 +871,7 @@
   }
   function nearVeh() {
     let best = null, bd = 1e9;
-    for (const v of vehicles) { if (v.dead) continue; const d = Math.hypot(v.obj.position.x - player.pos.x, v.obj.position.z - player.pos.z); if (d < v.D.R + 3.2 && d < bd) { best = v; bd = d; } }
+    for (const v of vehicles) { if (v.dead || v.taken) continue; const d = Math.hypot(v.obj.position.x - player.pos.x, v.obj.position.z - player.pos.z); if (d < v.D.R + 3.2 && d < bd) { best = v; bd = d; } }
     return best;
   }
   function syncOb(v) {
@@ -829,14 +905,12 @@
     if (Math.abs(veh.speed) > 4) return banner('RALENTISSEZ POUR SORTIR');
     exitVeh(false);
   }
-  function resetVehicles() {
-    veh = null; camDist = 3.3; player.obj.visible = true;
-    for (const v of vehicles) {
-      v.obj.position.set(v.home[0], H(v.home[0], v.home[1]), v.home[1]); v.yaw = v.home[2]; v.obj.rotation.set(0, v.yaw, 0); v.speed = v.vx = v.vz = v.pitch = 0; v.hp = v.D.hp;
-      if (v.dead) { v.dead = false; for (const k in v.obj.parts) v.obj.parts[k].material = MAT; }
-      syncOb(v);
-    }
+  function restoreVeh(v) {
+    v.obj.position.set(v.home[0], H(v.home[0], v.home[1]), v.home[1]); v.yaw = v.home[2]; v.obj.rotation.set(0, v.yaw, 0); v.speed = v.vx = v.vz = v.pitch = 0; v.hp = v.D.hp;
+    for (const k in v.obj.parts) v.obj.parts[k].material = MAT;
+    v.dead = v.taken = false; v.deadT = 0; v.obj.visible = true; syncOb(v);
   }
+  function resetVehicles() { veh = null; camDist = 3.3; player.obj.visible = true; for (const v of vehicles) restoreVeh(v); }
   function crash(v) {
     const p = v.obj.position.clone(); p.y += 0.5;
     v.hp = 0; exitVeh(true); v.dead = true; v.obj.rotation.z = 0.12; for (const k in v.obj.parts) v.obj.parts[k].material = MAT_W;
@@ -1028,57 +1102,95 @@
   function updateUnit(e, dt) {
     const T = e.T, V = T.veh;
     if (e.aboard) { if (veh) { e.pos.copy(veh.obj.position); } else { e.aboard = false; e.obj.visible = true; } return; }
+    if (e.crewOf) {   // riding in a machine he took; he bails out wounded if it is destroyed
+      if (e.crewOf.alive) { e.pos.copy(e.crewOf.pos); return; }
+      e.pos.x += 2.5; collide(e.pos, 0.42); e.pos.y = H(e.pos.x, e.pos.z); e.crewOf = null; e.obj.visible = true; e.hp = Math.min(e.hp, 45);
+    }
     if (!e.alive) {
       e.dead += dt;
       const gy = H(e.pos.x, e.pos.z);
       if (V) { if (e.pos.y > gy) { e.pos.y = Math.max(gy, e.pos.y - 18 * dt); e.obj.position.y = e.pos.y; e.obj.rotation.z += dt * 0.5; } }
       else { e.obj.rotation.x = -Math.min(1, e.dead / 0.35) * Math.PI / 2; e.obj.position.y = gy + Math.min(1, e.dead / 0.35) * 0.18; }
-      if (MODE === 'front') { if (e.dead > (V ? 32 : e.squad ? 8 : 6) && tickets[e.team] > 0) revive(e); }
+      if (MODE === 'front' && !e.temp) { if (e.dead > (V ? 32 : e.squad ? 8 : 6) && tickets[e.team] > 0) revive(e); }
       else if (e.dead > (V ? 9 : 5)) { scene.remove(e.obj); e.gone = true; }
       return;
     }
     e.thinkT -= dt; if (e.thinkT <= 0) { e.thinkT = 0.3; think(e); }
-    const t = e.target && e.target.alive && !e.target.aboard ? e.target : null;
-    tmp.subVectors(e.goal, e.pos); tmp.y = 0; const dg = tmp.length(); tmp.divideScalar(dg || 1);
+    const t = e.target && e.target.alive && !e.target.aboard && !e.target.crewOf ? e.target : null;
     let dt2 = 1e9; if (t) dt2 = Math.hypot(t.pos.x - e.pos.x, t.pos.z - e.pos.z);
-    const stop = V ? (T.fly ? 4 : 7) : e.squad && order === 'follow' ? 1.2 : MODE === 'surv' ? 0 : 1.5;
-    const holdFire = t && dt2 < T.range * (V ? 0.4 : 0.55) && (MODE === 'surv' || dg < 9);
-    let sp = 0;
-    if (dg > stop && !holdFire) {
-      sp = T.speed * (t && !V ? 0.55 : 1); if (e.squad && order === 'follow' && dg > 8) sp = 7.4;
-      if (V) {   // machines turn at a limited rate and only roll the way they face
-        const want = Math.atan2(tmp.x, tmp.z), d = Math.atan2(Math.sin(want - e.yaw), Math.cos(want - e.yaw));
-        e.yaw += Math.max(-T.turn * dt, Math.min(T.turn * dt, d)); sp *= Math.max(0, Math.cos(d));
-        tmp.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
+
+    if (V === 'plane') {   // always moving: dive at the objective, overshoot, turn round
+      tmp.subVectors(e.goal, e.pos); tmp.y = 0; const dg = tmp.length();
+      e.passT -= dt; if (e.passT <= 0 && dg < 40) e.passT = 6;
+      const want = e.passT > 0 ? e.yaw : Math.atan2(tmp.x, tmp.z), d = Math.atan2(Math.sin(want - e.yaw), Math.cos(want - e.yaw)), dy = Math.max(-T.turn * dt, Math.min(T.turn * dt, d));
+      e.yaw += dy; e.pos.x += Math.sin(e.yaw) * T.speed * dt; e.pos.z += Math.cos(e.yaw) * T.speed * dt;
+      e.pos.y += (H(e.pos.x, e.pos.z) + T.fly - e.pos.y) * Math.min(1, dt * 0.8);
+      e.obj.rotation.z += (Math.max(-0.9, Math.min(0.9, -dy / Math.max(dt, 1e-3) * 0.9)) - e.obj.rotation.z) * Math.min(1, dt * 3);
+      e.bombT -= dt;
+      if (e.bombT <= 0) {   // release a bomb when passing over an enemy on the ground
+        let hit = null;
+        if (e.team === 1 && P.alive && Math.hypot(player.pos.x - e.pos.x, player.pos.z - e.pos.z) < 16 && player.pos.y < e.pos.y - 15) hit = player.pos;
+        if (!hit) for (const u of units) if (u.alive && u.team !== e.team && !u.T.fly && !u.crewOf && Math.hypot(u.pos.x - e.pos.x, u.pos.z - e.pos.z) < 16) { hit = u.pos; break; }
+        if (hit) { e.bombT = 7; shellHit(new THREE.Vector3(hit.x + (Math.random() - .5) * 6, hit.y + 0.3, hit.z + (Math.random() - .5) * 6), e.team, 130 * (e.team === 1 ? DIFF[OPT.diff].dmg : 1)); }
       }
-      const bx = e.pos.x, bz = e.pos.z;
-      e.pos.addScaledVector(tmp, Math.min(sp * dt, dg));
-      if (!T.fly) {
-        if (e.sideT > 0) { e.sideT -= dt; e.pos.x += -tmp.z * e.side * sp * dt * 1.2; e.pos.z += tmp.x * e.side * sp * dt * 1.2; }
-        collide(e.pos, T.rad || 0.42);
-        if (Math.hypot(e.pos.x - bx, e.pos.z - bz) < sp * dt * 0.5 && e.sideT <= 0) { e.sideT = 1.2 + Math.random(); e.side = Math.random() < .5 ? 1 : -1; }
-      }
-    }
-    if (V) {
-      if (T.fly) { e.pos.y += (H(e.pos.x, e.pos.z) + T.fly - e.pos.y) * Math.min(1, dt); e.obj.parts.rotor.rotation.y += dt * 26; e.obj.parts.tail.rotation.x += dt * 40; e.obj.rotation.x = sp / T.speed * 0.2; }
     } else {
-      if (t) e.yaw = Math.atan2(t.pos.x - e.pos.x, t.pos.z - e.pos.z); else if (sp > 0) e.yaw = Math.atan2(tmp.x, tmp.z);
-      animate(e.obj, sp, dt);
+      // where to go: normally the goal; in cover, the cover spot; wounded, away from the enemy; or to a machine to take
+      let goal = e.goal, stop = V ? (T.fly ? 4 : 7) : e.squad && order === 'follow' ? 1.2 : MODE === 'surv' ? 0 : 1.5, hurry = false;
+      e.low = false;
+      if (!V) {
+        if (e.fleeT > 0) {
+          e.fleeT -= dt; const th = t ? t.pos : player.pos, dx = e.pos.x - th.x, dz = e.pos.z - th.z, d = Math.hypot(dx, dz) || 1;
+          goal = _g.set(e.pos.x + dx / d * 20, 0, e.pos.z + dz / d * 20); stop = 0; hurry = true;
+          if (e.fleeT <= 0) e.hp = Math.min(T.hp, e.hp + 30);   // patched up, back into the fight
+        } else if (e.coverT > 0) {
+          e.coverT -= dt; goal = e.cover; stop = 0.7; hurry = true;
+          if (Math.hypot(goal.x - e.pos.x, goal.z - e.pos.z) < 1.2) e.low = true;
+        } else if (e.board) {
+          const v = e.board;
+          if (v.dead || v.taken || v === veh) e.board = null;
+          else { goal = v.obj.position; stop = 0; hurry = true; if (Math.hypot(goal.x - e.pos.x, goal.z - e.pos.z) < v.D.R + 1.6) { commandeer(e, v); return; } }
+        }
+        e.obj.scale.y += ((e.low ? 0.7 : 1) - e.obj.scale.y) * Math.min(1, dt * 10);
+      }
+      tmp.subVectors(goal, e.pos); tmp.y = 0; const dg = tmp.length(); tmp.divideScalar(dg || 1);
+      const holdFire = !hurry && t && dt2 < T.range * (V ? 0.4 : 0.55) && (MODE === 'surv' || dg < 9);
+      let sp = 0;
+      if (dg > stop && !holdFire) {
+        sp = T.speed * (t && !V && !hurry ? 0.55 : hurry ? 1.25 : 1); if (e.squad && order === 'follow' && dg > 8) sp = 7.4;
+        if (V) {   // machines turn at a limited rate and only roll the way they face
+          const want = Math.atan2(tmp.x, tmp.z), d = Math.atan2(Math.sin(want - e.yaw), Math.cos(want - e.yaw));
+          e.yaw += Math.max(-T.turn * dt, Math.min(T.turn * dt, d)); sp *= Math.max(0, Math.cos(d));
+          tmp.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
+        }
+        const bx = e.pos.x, bz = e.pos.z;
+        e.pos.addScaledVector(tmp, Math.min(sp * dt, dg));
+        if (!T.fly) {
+          if (e.sideT > 0) { e.sideT -= dt; e.pos.x += -tmp.z * e.side * sp * dt * 1.2; e.pos.z += tmp.x * e.side * sp * dt * 1.2; }
+          collide(e.pos, T.rad || 0.42);
+          if (Math.hypot(e.pos.x - bx, e.pos.z - bz) < sp * dt * 0.5 && e.sideT <= 0) { e.sideT = 1.2 + Math.random(); e.side = Math.random() < .5 ? 1 : -1; }
+        }
+      }
+      if (V) {
+        if (T.fly) { e.pos.y += (H(e.pos.x, e.pos.z) + T.fly - e.pos.y) * Math.min(1, dt); e.obj.parts.rotor.rotation.y += dt * 26; e.obj.parts.tail.rotation.x += dt * 40; e.obj.rotation.x = sp / T.speed * 0.2; }
+      } else {
+        if (t && !(e.fleeT > 0)) e.yaw = Math.atan2(t.pos.x - e.pos.x, t.pos.z - e.pos.z); else if (sp > 0) e.yaw = Math.atan2(tmp.x, tmp.z);
+        animate(e.obj, sp, dt);
+      }
+      if (!T.fly) e.pos.y = H(e.pos.x, e.pos.z);
     }
-    if (!T.fly) e.pos.y = H(e.pos.x, e.pos.z);
     e.obj.rotation.y = e.yaw; e.obj.position.copy(e.pos);
     e.fire -= dt;
-    if (t && e.fire <= 0) {
-      const aim = Math.atan2(t.pos.x - e.pos.x, t.pos.z - e.pos.z);
+    if (t && e.fire <= 0 && !(e.fleeT > 0)) {
+      const aim = Math.atan2(t.pos.x - e.pos.x, t.pos.z - e.pos.z), tv = t.isPlayer ? !!veh : !!t.T.veh;
       chestA.set(e.pos.x + Math.sin(aim) * (T.rad || 0.8), e.pos.y + (V ? (T.fly ? 0.8 : 2.2) : 1.3), e.pos.z + Math.cos(aim) * (T.rad || 0.8));
-      if (V === 'tank') {   // a shell lands near the target; the blast does the damage
-        e.fire = T.rate * (0.85 + Math.random() * 0.3);
+      if (V === 'tank' || (T.rpg && tv)) {   // a shell or a rocket lands near the target; the blast does the damage
+        e.fire = (V ? T.rate : 4.2) * (0.85 + Math.random() * 0.3);
         const miss = 1 + dt2 / 14; tgt.set(t.pos.x + (Math.random() - .5) * miss, t.pos.y + 0.3, t.pos.z + (Math.random() - .5) * miss);
-        tracer(chestA.clone(), tgt.clone(), e.team === 1); shellHit(tgt.clone(), e.team, T.dmg * (e.team === 1 ? DIFF[OPT.diff].dmg : 1));
+        tracer(chestA.clone(), tgt.clone(), e.team === 1); shellHit(tgt.clone(), e.team, (V ? T.dmg : 190) * (e.team === 1 ? DIFF[OPT.diff].dmg : 1));
         return;
       }
       e.fire = T.rate * (0.8 + Math.random() * 0.6) + (!V && Math.random() < 0.25 ? 1.2 : 0);
-      const moving = t.isPlayer ? (playerSpeed > 5 ? 0.6 : 1) * (P.h < 1 ? 0.6 : 1) : 1, p = Math.max(0.06, 0.36 * (1 - dt2 / (T.range * 1.25))) * moving * (e.team === 1 ? DIFF[OPT.diff].acc : 1);
+      const moving = t.isPlayer ? (playerSpeed > 5 ? 0.6 : 1) * (P.h < 1 ? 0.6 : 1) : t.low ? 0.5 : 1, p = Math.max(0.06, 0.36 * (1 - dt2 / (T.range * 1.25))) * moving * (e.team === 1 ? DIFF[OPT.diff].acc : 1);
       const hit = Math.random() < p;
       tgt.set(t.pos.x, t.pos.y + (t.isPlayer ? P.h : 1.3), t.pos.z); if (!hit) tgt.add(_d.set((Math.random() - .5) * 2.4, (Math.random() - .3) * 1.4, (Math.random() - .5) * 2.4));
       tracer(chestA.clone(), tgt.clone(), e.team === 1);
@@ -1124,7 +1236,7 @@
 
     for (const e of units) updateUnit(e, dt);
     for (let i = 0; i < units.length; i++) for (let j = i + 1; j < units.length; j++) {   // keep soldiers apart
-      const a = units[i], b = units[j]; if (!a.alive || !b.alive || a.aboard || b.aboard || a.T.fly || b.T.fly) continue;
+      const a = units[i], b = units[j]; if (!a.alive || !b.alive || a.aboard || b.aboard || a.crewOf || b.crewOf || a.T.fly || b.T.fly) continue;
       const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz), min = (a.T.rad || 0.45) + (b.T.rad || 0.45);
       if (d < min && d > 1e-4) { const k = (min - d) / d * 0.5; a.pos.x -= dx * k; a.pos.z -= dz * k; b.pos.x += dx * k; b.pos.z += dz * k; }
     }
@@ -1134,6 +1246,7 @@
       if (queue.length) { spawnT -= dt; if (spawnT <= 0) { spawnWave(queue.shift()); spawnT = 0.9; hud(); } }
       else if (!units.some(e => e.alive)) { waveT += dt; if (waveT > 3.5) { waveT = 0; G.score += 250 * G.wave; nextWave(); } }
     } else updateFront(dt);
+    updateSupplies(dt);
 
     // grenades
     for (const g of grenades) {
@@ -1190,7 +1303,7 @@
       else { radar.beginPath(); radar.arc(60 + rx * k, 60 + ry * k, r, 0, 7); radar.fill(); }
     };
     if (MODE === 'front') { const o = SECT[Math.min(4, front.a)]; dot(o.x, o.z, '#e3b23c', 5, true); }
-    for (const e of units) if (e.alive && !e.aboard) dot(e.pos.x, e.pos.z, e.team === 0 ? (e.squad ? '#e3b23c' : '#a9bb7a') : e.kind === 'heavy' ? '#ff8a30' : '#c23b2e', e.T.veh ? 4 : e.kind === 'heavy' ? 4 : e.team === 0 ? 2.5 : 3, !!e.T.veh);
+    for (const e of units) if (e.alive && !e.aboard && !e.crewOf) dot(e.pos.x, e.pos.z, e.team === 0 ? (e.squad ? '#e3b23c' : '#a9bb7a') : e.kind === 'heavy' ? '#ff8a30' : '#c23b2e', e.T.veh ? 4 : e.kind === 'heavy' ? 4 : e.team === 0 ? 2.5 : 3, !!e.T.veh);
   }
 
   function vehHud() {   // boarding prompt, speed and altitude, touch buttons that only apply to machines
@@ -1210,7 +1323,7 @@
     effects(dt); placeCamera(); renderer.render(scene, camera);
     if (!window.__manual) requestAnimationFrame(frame);
   }
-  window.__wh = { H, setWeapon, cw, WEAP, jump, state: () => ({ crouch, ads, jumpY, wi, camNow }), setAds: v => ads = v, setCrouch: v => crouch = v, vehicles, useKey, nextWave, enterVeh, veh: () => veh, G, player, frame, units: () => units, keys, SECT, front, tickets: () => tickets, setFiring: v => firing = v };
+  window.__wh = { supplies, pickups, drop, H, setWeapon, cw, WEAP, jump, state: () => ({ crouch, ads, jumpY, wi, camNow }), setAds: v => ads = v, setCrouch: v => crouch = v, vehicles, useKey, nextWave, enterVeh, veh: () => veh, G, player, frame, units: () => units, keys, SECT, front, tickets: () => tickets, setFiring: v => firing = v };
   hud();
   requestAnimationFrame(frame);
 })().catch(err => {

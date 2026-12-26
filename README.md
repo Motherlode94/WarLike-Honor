@@ -16,14 +16,29 @@ Jeu de tir à la troisième personne, en 3D low-poly sur le thème de la guerre 
 | Se déplacer | ZQSD / WASD | Pouce gauche |
 | Viser | Souris | Pouce droit (glisser) |
 | Tirer | Clic gauche | Bouton FEU |
+| Viser à l'épaule / lunette | Clic droit | VISER |
+| Changer d'arme | 1 à 5, molette | Bouton d'arme |
 | Recharger | R | RECH. |
 | Grenade | G | GREN. |
 | Courir | Maj | Pousser le stick à fond vers l'avant |
-| Ordres d'escouade | 1 suivre, 2 tenir, 3 assaut | SUIVRE, TENIR, ASSAUT |
+| Sauter | Espace | SAUT |
+| S'accroupir | C | ACCR. |
+| Ordres d'escouade | T suivre, Y tenir, U assaut | SUIVRE, TENIR, ASSAUT |
 | Monter / sortir d'un véhicule | E | MONTER / SORTIR |
 | Pause | Échap | II |
 
-Le menu principal donne accès au choix du mode et de la difficulté, aux commandes et aux options (sensibilité, volume, axe vertical, qualité graphique).
+Armes : fusil d'assaut, pistolet-mitrailleur, fusil de précision (lunette), lance-roquettes (anti-blindés), pistolet.
+
+Le menu principal donne accès au choix du mode et de la difficulté, aux commandes et aux options (sensibilité, volumes des effets et de la musique, voix radio, axe vertical, qualité graphique).
+
+## Carte, IA et ravitaillement
+
+- Carte de 480 m avec relief, routes, bosquets, villages (une maison sur deux est ouverte), héliports et piste d'aviation.
+- Les soldats de l'IA se mettent à couvert quand ils sont touchés, contournent par les flancs, se replient blessés, tirent des roquettes sur les blindés et peuvent s'emparer d'un 4x4 ou d'un char vide.
+- Chaque camp a aussi un char, un 4x4 armé, un hélicoptère et un avion pilotés par l'IA.
+- Caisses de ravitaillement (munitions et soins) aux secteurs tenus ; les ennemis abattus laissent parfois une trousse de soins ou des munitions.
+- Les épaves de véhicules sont remplacées à leur emplacement après 45 secondes.
+- Son entièrement synthétisé : tirs, explosions, pas, moteurs, rotors, musique, et voix radio quand le navigateur le permet.
 
 ## Véhicules et appareils
 
