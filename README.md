@@ -91,3 +91,11 @@ python3 render_previews.py   # écrit models/apercu_modeles.png
 ## État
 
 Prototype. Les modèles sont provisoires (formes simples construites par code) et destinés à être remplacés par des modèles plus détaillés. Les personnages n'ont pas de squelette : l'animation de marche est faite par code dans le jeu.
+
+## Campagne KOMGO II (nouvelle version)
+
+Cinq chapitres indépendants dans la vallée (45 objectifs), avec villages, reconnaissance, sécurisation, ravitaillement, sauvetage, escortes et défense en plusieurs vagues. Les habitants fuient les affrontements et se mettent à l'abri. Ils ne font pas partie des unités ciblables et ne possèdent aucun système de dégâts. Les groupes escortés sont également protégés. En solo, reprise au dernier objectif après défaite ou fermeture (stockage local du navigateur). La mission KOMGO courte d'origine reste disponible, ainsi que sa coopération en ligne.
+
+La coop de la **nouvelle** campagne utilise le même simulateur autoritaire dans `multiplayer-campaign/`. Le Worker Durable Object proposé n'est pas déployé. Après validation et déploiement autorisé, renseigner l'URL WSS dans `campaign-client.js` pour activer le bouton de campagne coop. Cela ne modifie pas les salons de la mission courte.
+
+Tests des règles : `node --test tests/campaign.test.mjs`. Les tests simulent les objectifs et le salon à deux ; ce ne sont ni un playtest complet, ni une mesure de durée sur un joueur réel.
