@@ -22,7 +22,11 @@ const chapters=[
   route:[[-170,-160],[146,-164],[145,-64],[-140,-50],[-145,42],[144,62],[145,145],[-140,153],[0,212]],
   tasks:[['recon','Confirmer le couloir d’évacuation'],['secure','Sécuriser la route de sortie',7],['rescue','Retrouver le dernier groupe de civils',6],['escort','Accompagner le groupe au refuge',5],['defend','Protéger le refuge',6],['supply','Rétablir le ravitaillement du refuge',6],['secure','Dégager le dernier passage',7],['defend','Tenir jusqu’à la relève',7],['extract','Atteindre le point d’extraction final',7]]}
 ];
+// Preserve the 45 missions, but remove long alternating cross-map walks.
+for(const c of chapters){c.start[0]*=.55;for(const p of c.route)p[0]*=.55}
 const radius=9;
+const vehicleSpeeds={car:18,tank:12};
+const squadOffsets=[[-2,-3],[2,-3],[-3.5,-6],[3.5,-6]];
 function lineDistance(p,a,b){
  const dx=b[0]-a[0],dz=b[1]-a[1],t=clamp(((p.x-a[0])*dx+(p.z-a[1])*dz)/(dx*dx+dz*dz||1),0,1);
  return Math.hypot(p.x-a[0]-t*dx,p.z-a[1]-t*dz)
@@ -56,6 +60,11 @@ function clear(a,b,map){
  return true;
 }
 function stepToward(p,target,s,map){
+ // A bridge is the only crossing: route agents to its mouth on their own bank.
+ if(map.river&&p.z*target.z<0&&Math.abs(p.x)>2.5&&Math.abs(p.z)>5.4)
+  target={x:0,z:Math.sign(p.z)*7};
+ else if(map.river&&Math.abs(p.z)<12&&p.z*target.z<0)
+  target={x:0,z:Math.sign(target.z)*8};
  const d=distance(p,target);if(d<.05)return;
  const x=(target.x-p.x)*Math.min(1,s/d),z=(target.z-p.z)*Math.min(1,s/d);
  if(!blocked(p.x+x,p.z+z,map)){p.x+=x;p.z+=z;return}
@@ -70,7 +79,7 @@ class KomgoCampaign {
  constructor(n=1,checkpoint=null){
   this.version=2;this.n=n===2?2:1;this.time=0;this.chapter=0;this.stage=0;this.chapterTime=0;
   this.progress=0;this.players=Array.from({length:this.n},()=>({x:0,z:0,yaw:0,hp:100,shot:-1,hurt:-10}));
-  this.guards=[];this.civilians=[];this.escorted=0;this.saved=0;this.kills=0;this.wave=0;this.revision=0;
+  this.guards=[];this.squad=[];this.vehicles=[];this.civilians=[];this.escorted=0;this.saved=0;this.kills=0;this.wave=0;this.revision=0;
   const valid=checkpoint&&checkpoint.version===2&&Number.isInteger(checkpoint.chapter)&&checkpoint.chapter>=0&&checkpoint.chapter<chapters.length&&Number.isInteger(checkpoint.stage)&&checkpoint.stage>=0&&checkpoint.stage<chapters[checkpoint.chapter].tasks.length;
   this.loadChapter(valid?checkpoint.chapter:0,valid?checkpoint.stage:0);
   if(valid){this.saved=Number.isInteger(checkpoint.saved)?Math.max(0,checkpoint.saved):0;this.kills=Number.isInteger(checkpoint.kills)?Math.max(0,checkpoint.kills):0;}
@@ -83,7 +92,17 @@ class KomgoCampaign {
   this.chapter=chapter;this.stage=stage;this.chapterTime=0;this.revision++;
   const map=this.map;this.civilians=map.villagers.map(c=>({...c}));
   const spawn=stage?this.spec.route[stage-1]:this.spec.start;
-  this.players.forEach((p,i)=>Object.assign(p,{x:spawn[0]+(i?1.5:-1.5),z:spawn[1],hp:100,yaw:0,shot:-1,hurt:-10}));
+  this.players.forEach((p,i)=>Object.assign(p,{x:spawn[0]+(i?1.5:-1.5),z:spawn[1],hp:100,yaw:0,shot:-1,hurt:-10,vehicle:-1}));
+  this.squad=squadOffsets.map(([x,z],i)=>({x:spawn[0]+x,z:spawn[1]+z,yaw:0,hp:100,owner:i%this.n,slot:this.n===1?i:Math.floor(i/this.n),fire:this.time+1+i*.35,shot:-1,aim:-1,aboard:false,moving:0}));
+  this.vehicles=[];
+  // Vehicles near the insertion/checkpoint and on the route; use existing game models.
+  for(const [x,z] of [spawn,...this.spec.route.filter((_,i)=>i>=stage&&i%3===2)]){
+   for(const [kind,offset] of [['car',-7],['tank',7]]){
+    const v={kind,x:clamp(x+offset,-222,222),z:clamp(z-3,-222,222),yaw:0,driver:-1};
+    if(blocked(v.x,v.z,map))v.z=clamp(z+7,-222,222);
+    if(!blocked(v.x,v.z,map)&&!this.vehicles.some(w=>distance(w,v)<5))this.vehicles.push(v)
+   }
+  }
   this.escort=null;this.startStage();
  }
  startStage(){
@@ -103,26 +122,48 @@ class KomgoCampaign {
     if(!blocked(x,z,map)&&distance({x,z},t)>13)break;
    }
    if(blocked(x,z,map)) {x=t.x;z=t.z;}
-   this.guards.push({x,z,hp:100,fire:this.time+1+i*.36,aim:-1});
+   this.guards.push({x,z,homeX:x,homeZ:z,yaw:0,hp:100,fire:this.time+1+i*.36,shot:-1,aim:-1,aimSquad:-1,moving:0,phase:i*1.7});
   }
   this.revision++;
+ }
+ nearbyVehicle(i){
+  const p=this.players[i];if(!p?.hp||p.vehicle>=0)return -1;
+  let best=-1,d=8;
+  this.vehicles.forEach((v,j)=>{const n=distance(p,v);if(v.driver<0&&n<d){best=j;d=n}});
+  return best
+ }
+ toggleVehicle(i){
+  const p=this.players[i];if(this.result||!p?.hp)return false;
+  if(p.vehicle>=0){
+   const v=this.vehicles[p.vehicle];if(!v||v.driver!==i)return false;
+   for(const a of [Math.PI/2,-Math.PI/2,Math.PI,0]){
+    const x=v.x+Math.sin(v.yaw+a)*3.4,z=v.z+Math.cos(v.yaw+a)*3.4;
+    if(Math.abs(x)>mapLimit||Math.abs(z)>mapLimit||blocked(x,z,this.map))continue;
+    p.x=x;p.z=z;p.vehicle=-1;v.driver=-1;return true
+   }
+   return false
+  }
+  const j=this.nearbyVehicle(i);if(j<0)return false;
+  const v=this.vehicles[j];p.vehicle=j;v.driver=i;p.x=v.x;p.z=v.z;p.jump=0;return true
  }
  move(i,m,dt=.1){
   const p=this.players[i];if(this.result||!p||!p.hp||![m.x,m.z,m.yaw].every(Number.isFinite))return false;
   const map=this.map, dest={x:clamp(m.x,-mapLimit,mapLimit),z:clamp(m.z,-mapLimit,mapLimit)};
   if(blocked(dest.x,dest.z,map))return false;
   // Limit remote position updates; solo passes its frame delta. Prevent teleporting over objectives.
-  const allowed=8.5*clamp(dt,.001,.25)+.12,d=distance(p,dest);
+  const v=this.vehicles[p.vehicle],max=v?vehicleSpeeds[v.kind]+1:8.5;
+  const allowed=max*clamp(dt,.001,.25)+.12,d=distance(p,dest);
   if(d>allowed)return false;
   // Cross-river checks along the actual movement segment.
   const steps=Math.max(1,Math.ceil(d/1.5));
   for(let k=1;k<=steps;k++)if(blocked(p.x+(dest.x-p.x)*k/steps,p.z+(dest.z-p.z)*k/steps,map))return false;
-  Object.assign(p,dest,{yaw:m.yaw,low:!!m.low,jump:clamp(Number(m.jump)||0,0,1.3)});
+  if(v){if(v.driver!==i)return false;if(d>.025)v.yaw=Math.atan2(dest.x-p.x,dest.z-p.z);v.x=dest.x;v.z=dest.z}
+  Object.assign(p,dest,{yaw:m.yaw,low:!v&&!!m.low,jump:v?0:clamp(Number(m.jump)||0,0,1.3)});
   return true;
  }
  shoot(i,id){
   const p=this.players[i],g=this.guards[id];
-  if(this.result||!p?.hp||this.time-p.shot<.075)return false;
+  if(this.result||!p?.hp||p.vehicle>=0||this.time-p.shot<.075)return false;
   p.shot=this.time;
   if(!Number.isInteger(id)||!g?.hp||distance(p,g)>70||!clear(p,g,this.map))return false;
   if((g.x-p.x)*Math.sin(p.yaw)+(g.z-p.z)*Math.cos(p.yaw)<distance(g,p)*.86-1)return false;
@@ -136,17 +177,52 @@ class KomgoCampaign {
   if(!this.started&&close){this.started=true;this.spawnWave()}
   for(const p of alive)if(this.time-p.hurt>5)p.hp=Math.min(100,p.hp+dt*4);
   for(const p of this.players)if(!p.hp&&alive.some(a=>distance(a,p)<3)){p.hp=55;p.hurt=this.time}
-  for(const g of this.guards){
-   if(!g.hp)continue;
-   const p=alive.filter(p=>p.hp&&distance(p,g)<43).sort((a,b)=>distance(a,g)-distance(b,g))[0];
+  // The four companions are shared by both players in co-op; no client owns their AI.
+  for(const a of this.squad){
+   a.moving=0;if(!a.hp)continue;
+   const owner=this.players[a.owner];
+   const p=owner?.hp?owner:alive.find(o=>o.hp);
    if(!p)continue;
-   const d=distance(g,p);
-   if(d>19)stepToward(g,p,dt*1.6,map);
-   if(g.fire<=this.time&&d<27&&clear(g,p,map)){
-    g.fire=this.time+2.25;g.aim=this.players.indexOf(p);
-    p.hp=Math.max(0,p.hp-(p.low?3:6));p.hurt=this.time;
-   }
+   if(p.vehicle>=0){a.aboard=true;a.x=p.x;a.z=p.z;a.aim=-1;continue}
+   const [ox,oz]=squadOffsets[a.slot+(this.n===1?0:a.owner*2)];
+   const c=Math.cos(p.yaw),sn=Math.sin(p.yaw);
+   const spot={x:clamp(p.x+ox*c+oz*sn,-mapLimit,mapLimit),z:clamp(p.z-ox*sn+oz*c,-mapLimit,mapLimit)};
+   if(a.aboard){a.aboard=false;a.x=p.x;a.z=p.z}
+   const g=this.guards.filter(g=>g.hp&&distance(a,g)<42&&clear(a,g,map)).sort((u,v)=>distance(a,u)-distance(a,v))[0];
+   a.aim=g?this.guards.indexOf(g):-1;
+   const oldX=a.x,oldZ=a.z;
+   if(distance(a,spot)>1.2)stepToward(a,spot,dt*(distance(a,p)>12?8:5.5),map);
+   a.moving=Math.hypot(a.x-oldX,a.z-oldZ)/Math.max(dt,.001);
+   if(a.moving>.2)a.yaw=Math.atan2(a.x-oldX,a.z-oldZ);
+   else if(g)a.yaw=Math.atan2(g.x-a.x,g.z-a.z);
+   if(g?.hp&&a.fire<=this.time){a.fire=this.time+2.6;a.shot=this.time;g.hp=Math.max(0,g.hp-12);if(!g.hp)this.kills++}
   }
+  for(const g of this.guards){
+   g.moving=0;if(!g.hp)continue;
+   const targets=[...alive,...this.squad.filter(a=>a.hp&&!a.aboard)];
+   const p=targets.filter(p=>p.hp&&distance(p,g)<55).sort((a,b)=>distance(a,g)-distance(b,g))[0];
+   const oldX=g.x,oldZ=g.z;
+   if(!p){
+    g.aim=-1;g.aimSquad=-1;
+    const a=this.time*.36+g.phase;
+    stepToward(g,{x:clamp(g.homeX+Math.cos(a)*5,-220,220),z:clamp(g.homeZ+Math.sin(a)*5,-220,220)},dt*2,map)
+   }else{
+    const d=distance(g,p),a=Math.atan2(p.x-g.x,p.z-g.z);
+    g.aim=this.players.indexOf(p);g.aimSquad=this.squad.indexOf(p);
+    if(d>15||!clear(g,p,map))stepToward(g,p,dt*2.9,map);
+    else if(d<6)stepToward(g,{x:g.x-Math.sin(a)*6,z:g.z-Math.cos(a)*6},dt*2.2,map);
+    else stepToward(g,{x:g.x+Math.cos(a)*Math.sin(this.time*.8+g.phase)*4,z:g.z-Math.sin(a)*Math.sin(this.time*.8+g.phase)*4},dt*1.3,map);
+    if(p.hp&&g.fire<=this.time&&distance(g,p)<30&&clear(g,p,map)){
+     g.fire=this.time+1.9;g.shot=this.time;
+     p.hp=Math.max(0,p.hp-(p.vehicle>=0?2:p.low?3:6));p.hurt=this.time;
+    }
+   }
+   g.moving=Math.hypot(g.x-oldX,g.z-oldZ)/Math.max(dt,.001);
+   if(g.moving>.2)g.yaw=Math.atan2(g.x-oldX,g.z-oldZ);
+   else if(p)g.yaw=Math.atan2(p.x-g.x,p.z-g.z);
+  }
+  // Release a disabled player's vehicle so a surviving co-op player can reuse it.
+  for(const p of this.players)if(!p.hp&&p.vehicle>=0){this.vehicles[p.vehicle].driver=-1;p.vehicle=-1}
   // Protected NPCs: never enter the guard array, no HP, no hit handler.
   for(const c of this.civilians){
    if(c.hiding)continue;
@@ -172,7 +248,7 @@ class KomgoCampaign {
   }
   if(left||!close){this.progress=0;return}
   this.progress+=dt;
-  if(this.progress>=2){if(this.task==='supply')this.players.forEach(p=>{if(p.hp)p.hp=100});this.advance()}
+  if(this.progress>=1.5){if(this.task==='supply')this.players.forEach(p=>{if(p.hp)p.hp=100});this.advance()}
  }
  advance(){
   if(this.stage+1<this.spec.tasks.length){this.stage++;this.startStage();return}

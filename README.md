@@ -99,3 +99,6 @@ Cinq chapitres indépendants dans la vallée (45 objectifs), avec villages, reco
 La coop de la **nouvelle** campagne utilise le même simulateur autoritaire dans `multiplayer-campaign/`. Le Worker Durable Object proposé n'est pas déployé. Après validation et déploiement autorisé, renseigner l'URL WSS dans `campaign-client.js` pour activer le bouton de campagne coop. Cela ne modifie pas les salons de la mission courte.
 
 Tests des règles : `node --test tests/campaign.test.mjs`. Les tests simulent les objectifs et le salon à deux ; ce ne sont ni un playtest complet, ni une mesure de durée sur un joueur réel.
+
+### Prototype 0.8 — campagne : mobilité et escouade
+Les 45 objectifs et les cinq chapitres sont conservés, mais la route est resserrée (environ 5,3 km), avec des 4×4 et blindés de transport utilisables à proximité des points de passage. E (ou MONTER/SORTIR sur mobile) fait monter/descendre le joueur ; les quatre équipiers suivent et embarquent. En coop, les quatre équipiers sont répartis entre les deux joueurs et les véhicules sont gérés par le serveur. Le combat reste à pied dans cette version. Les adversaires patrouillent, se déplacent lors de l'engagement et leur animation suit la vitesse réelle simulée. Les civils restent protégés.

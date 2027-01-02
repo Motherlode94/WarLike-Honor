@@ -17,6 +17,7 @@ export class CampaignRoom {
   }else if(this.mission&&!this.mission.result){
    if(m.type==='move'){const dt=seat.moveAt==null?.1:Math.min(.25,Math.max(.001,(now-seat.moveAt)/1000));seat.moveAt=now;this.mission.move(i,m,dt)}
    else if(m.type==='shot')this.mission.shoot(i,m.id);
+   else if(m.type==='vehicle'){if(this.mission.toggleVehicle(i))this.sendState()}
   }
  }
  sendState(){this.broadcast({type:'state',mission:this.mission})}
