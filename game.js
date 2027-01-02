@@ -524,7 +524,104 @@
   }
 
   function banner(t, quiet) { if (!quiet) say(t); const b = $('banner'); b.textContent = t; b.style.opacity = 1; clearTimeout(banner.t); banner.t = setTimeout(() => b.style.opacity = 0, 2200); }
+  // Salon privé : une seule connexion par navigateur, aucun identifiant persistant.
+  let room = null;
+  function leaveRoom() {
+    const old = room; room = null;
+    if (old) { clearInterval(old.keep); old.ws.close(); }
+  }
+  function lobby(message = '') {
+    leaveRoom();
+    $('duelStatus').textContent = message;
+    $('roomCode').textContent = '';
+    $('duelEntry').hidden = false;
+    $('readyDuel').hidden = true;
+    show('duel');
+  }
+  function connectRoom(create) {
+    const code = create ? crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8,'0').toUpperCase() :
+      $('joinCode').value.trim().toUpperCase();
+    if (!/^[0-9A-F]{8}$/.test(code)) { $('duelStatus').textContent = 'Saisis les 8 caractères du code.'; return; }
+    leaveRoom();
+    $('duelEntry').hidden = true;
+    $('duelStatus').textContent = 'Connexion…';
+    const ws = new WebSocket('wss://warlike-honor-duel.warlikeofficiel.workers.dev/' + code + (create ? '?create' : ''));
+    const r = room = {ws, code, last:0, incoming:null, active:false};
+    r.keep = setInterval(()=>{ if(ws.readyState===1) ws.send('{"type":"ping"}'); },8000);
+    setTimeout(()=>{if(room===r && r.side===undefined) lobby('Connexion impossible. Réessaie.');},12000);
+    function finish(title,msg) {
+      if(room!==r)return;
+      if (!r.active) { lobby(msg); return; }
+      leaveRoom(); endGame(title,msg);
+    }
+    ws.onclose = ()=>finish('DUEL INTERROMPU','Connexion fermée. Crée ou rejoins un autre salon.');
+    ws.onmessage = event=>{
+      if(room!==r)return;
+      const m = JSON.parse(event.data);
+      if (m.type==='error') return lobby(m.message);
+      if (m.type==='seat') {
+        r.side=m.side;
+        $('roomCode').textContent=code;
+        $('duelStatus').textContent='Partage ce code avec ton adversaire. En attente…';
+      } else if (m.type==='paired') {
+        $('duelStatus').textContent='Adversaire connecté. Les deux joueurs doivent être prêts.';
+        $('readyDuel').hidden=false;
+      } else if (m.type==='start') {
+        r.active=true;
+        go('duel');
+      } else if(m.type==='move') {
+        r.incoming=m;
+      } else if(m.type==='shot' && r.active) {
+        if (m.side===r.side) {
+          r.enemy.hp=m.hp;
+          if(m.hit){
+            const h=$('hit'); h.className=m.hp?'':'kill'; h.style.opacity=1;
+            setTimeout(()=>h.style.opacity=0,170);
+          }
+        } else {
+          const from=r.enemy.pos.clone(); from.y+=1.35;
+          const to=player.pos.clone(); to.y+=1.2;
+          if(!m.hit)to.x+=2;
+          tracer(from,to,true); sound('shot',cw());
+          G.hp=m.hp;
+          if(m.hit)$('hurt').style.opacity=0.85;
+        }
+        hud();
+      } else if(m.type==='end') {
+        if(m.reason)return finish('FIN DU DUEL',m.reason);
+        finish(m.winner===r.side?'VICTOIRE':'DÉFAITE','Duel terminé · Salon '+code);
+      }
+    };
+  }
+  function sendPosition(force=false) {
+    if(!room?.active || room.ws.readyState!==1 || room.ws.bufferedAmount>4096)return;
+    const now=performance.now();
+    if(!force && now-room.last<55)return;
+    room.last=now;
+    room.ws.send(JSON.stringify({type:'move',x:player.pos.x,z:player.pos.z,yaw:player.yaw,jump:jumpY,low:crouch}));
+  }
+  function duelTick(dt) {
+    sendPosition();
+    const m=room.incoming, e=room.enemy;
+    if(!m)return;
+    const a=1-Math.exp(-22*dt), oldX=e.pos.x, oldZ=e.pos.z;
+    e.pos.x+=(m.x-oldX)*a; e.pos.z+=(m.z-oldZ)*a;
+    e.pos.y=H(e.pos.x,e.pos.z)+m.jump;
+    e.obj.position.copy(e.pos); e.obj.rotation.y=m.yaw; e.obj.scale.y=m.low?0.68:1;
+    animate(e.obj,Math.hypot(e.pos.x-oldX,e.pos.z-oldZ)/Math.max(dt,0.001),dt);
+  }
+  $('openDuel').onclick=()=>lobby();
+  $('createDuel').onclick=()=>connectRoom(true);
+  $('joinDuel').onclick=()=>connectRoom(false);
+  $('readyDuel').onclick=()=>{
+    if(!room||room.ws.readyState!==1)return;
+    room.ws.send('{"type":"ready"}'); $('readyDuel').hidden=true;
+    $('duelStatus').textContent="Prêt · En attente de l’autre joueur…";
+  };
+  $('exitDuel').onclick=()=>{leaveRoom();show('modes')};
+  window.addEventListener('pagehide',leaveRoom);
   function hud() {
+    if (MODE === 'duel' && room?.enemy) $('enemyHP').textContent=room.enemy.hp+' PV';
     $('score').textContent = G.score;
     $('hp').textContent = Math.max(0, Math.ceil(G.hp)); $('hpfill').style.width = Math.max(0, G.hp) + '%';
     $('hpfill').style.background = G.hp < 35 ? 'var(--blood)' : 'var(--olive)';
@@ -546,7 +643,12 @@
   }
   function setMode(m) {
     MODE = m; const f = m === 'front';
-    $('tlS').style.display = f ? 'none' : ''; $('tlF').style.display = f ? '' : 'none';
+    const duel=m==='duel';
+    $('tlD').style.display=duel?'':'none';
+    $('tr').style.display=duel?'none':'';
+    $('touch').classList.toggle('duelling',duel);
+    $('restart').style.display=duel?'none':'';
+    $('tlS').style.display = f || duel ? 'none' : ''; $('tlF').style.display = f ? '' : 'none';
     $('sectors').style.display = f ? 'flex' : 'none'; $('squad').style.display = f ? '' : 'none';
     $('bestLine').style.display = f ? 'none' : ''; sectorRoot.visible = f; $('tOrders').style.display = f ? 'flex' : 'none';
   }
@@ -677,7 +779,8 @@
     $('endTitle').textContent = title; $('endText').textContent = text + (MODE === 'surv' ? ' Record ' + best + '.' : '');
     menuRoot = 'main'; show('end');
   }
-  function toMain() {   // leave the current game and return to the title menu
+  function toMain() {
+    leaveRoom();   // leave the current game and return to the title menu
     for (const e of units) scene.remove(e.obj);
     for (const g of grenades) scene.remove(g.obj);
     units = []; grenades.length = 0; queue = []; resetVehicles(); clearPickups();
@@ -756,6 +859,14 @@
     P.alive = true; player.yaw = 0; player.pitch = 0.05; player.obj.rotation.x = 0;
     setMode(mode);
     clearPickups();
+    if(mode==='duel'){
+      const z=room.side?14:-14;
+      player.pos.set(0,0,z); player.yaw=room.side?Math.PI:0; player.pitch=0.023;
+      G.nades=0; cw().res=Infinity;
+      room.enemy=newUnit('rifle',1,0,-z); room.enemy.hp=100;
+      room.enemy.obj.rotation.y=room.side?0:Math.PI;
+      hud(); sendPosition(true); return;
+    }
     if (mode === 'surv') { player.pos.set(0, 0, 0); addSupply(3, 3, null); nextWave(); return; }
     tickets = [80, 80]; order = 'follow';
     SECT.forEach((s, i) => { s.owner = i < 2 ? 0 : i > 2 ? 1 : -1; s.c = i < 2 ? 1 : i > 2 ? -1 : 0; });
@@ -823,7 +934,8 @@
       if (!e.alive || e.team !== 1) continue;
       if (e.aboard || e.crewOf) continue;
       const w = e.T.w, x = e.pos.x, y = e.pos.y, z = e.pos.z;
-      const tb = rayBox(_o, _d, [x - w, y, z - w], [x + w, y + (e.T.hh || 1.52), z + w]), th = e.T.veh ? Infinity : rayBox(_o, _d, [x - .15, y + 1.52, z - .15], [x + .15, y + 1.88, z + .15]);
+      const scaleY = MODE === 'duel' ? e.obj.scale.y : 1;
+      const tb = rayBox(_o, _d, [x - w, y, z - w], [x + w, y + (e.T.hh || 1.52) * scaleY, z + w]), th = e.T.veh ? Infinity : rayBox(_o, _d, [x - .15, y + 1.52 * scaleY, z - .15], [x + .15, y + 1.88 * scaleY, z + .15]);
       const t = Math.min(tb, th);
       if (t > near && t < bestT) { bestT = t; target = e; head = th <= tb; barrel = null; }
     }
@@ -842,11 +954,18 @@
     flash.getWorldPosition(muzzle); tracer(muzzle.clone(), h.end, false);
     flash.visible = true; flash.rotation.z = Math.random() * 3; setTimeout(() => flash.visible = false, 45);
     player.pitch -= w.kick;
-    if (w.rocket) explode(h.end, 6, 260); else { sound('shot', w); applyHit(h, w.dmg, w.head); }
+    if (MODE==='duel') {
+      sound('shot',w);
+      if(room?.ws.readyState===1){
+        sendPosition(true);
+        room.ws.send(JSON.stringify({type:'shot',hit:h.target===room.enemy}));
+      }
+    } else if (w.rocket) explode(h.end, 6, 260); else { sound('shot', w); applyHit(h, w.dmg, w.head); }
     if (w.ammo <= 0 && w.res > 0) startReload();
     hud();
   }
   function setWeapon(i) {
+    if(MODE==="duel" && i!==0)return;
     wi = (i + WEAP.length) % WEAP.length; G.reload = 0; G.cool = Math.max(G.cool, 0.25);
     setGun(player.obj, cw().model); player.obj.gun.add(flash); flash.position.set(0, 0.04, MODELS[cw().model].box.max.z + 0.05); hud();
   }
@@ -898,7 +1017,8 @@
     exitVeh(true); v.dead = true; v.obj.rotation.z = 0.12; for (const k in v.obj.parts) v.obj.parts[k].material = MAT_W;
     blast(p, 8); sound('boom'); hurtPlayer(35, true); banner(v.D.name.toUpperCase() + ' DÉTRUIT');
   }
-  function useKey() {   // E: get in the nearest machine, or get out
+  function useKey() {
+    if(MODE==="duel")return;   // E: get in the nearest machine, or get out
     if (!G.running || G.down > 0) return;
     if (!veh) { const v = nearVeh(); if (v) enterVeh(v); return; }
     if (veh.obj.position.y > H(veh.obj.position.x, veh.obj.position.z) + 0.3) return banner('POSEZ-VOUS POUR SORTIR');
@@ -961,6 +1081,7 @@
   }
   function startReload() { const w = cw(); if (veh || G.reload > 0 || w.ammo === w.mag || w.res <= 0) return; G.reload = w.reload; sound('click'); hud(); }
   function throwGrenade() {
+    if(MODE==="duel")return;
     if (veh) return vehSecondary();
     if (G.nades <= 0 || G.over || G.down > 0) return;
     G.nades--; hud();
@@ -976,12 +1097,14 @@
     player.yaw -= dx * k; player.pitch = Math.max(-0.6, Math.min(0.9, player.pitch + dy * k * (OPT.invert ? -1 : 1)));
   }
   document.addEventListener('mousemove', e => { if (G.running) look(e.movementX || 0, e.movementY || 0); });
-  canvas.addEventListener('mousedown', e => { if (!G.running) return; if (e.button === 0) firing = true; if (e.button === 2) ads = true; });
+  canvas.addEventListener('mousedown', e => { if (!G.running) return; if (MODE==='duel' && !locked && !touchMode) canvas.requestPointerLock?.()?.catch?.(()=>{});
+    if (e.button === 0) firing = true; if (e.button === 2) ads = true; });
   window.addEventListener('mouseup', e => { if (e.button === 2) ads = false; else firing = false; });
   canvas.addEventListener('wheel', e => { if (G.running && !veh) setWeapon(wi + (e.deltaY > 0 ? 1 : -1)); }, { passive: true });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   window.addEventListener('keydown', e => {
     keys[e.code] = true;
+    if(e.code==='Escape' && !G.running && screenNow==='duel'){leaveRoom();show('modes');return}
     if (!G.running) {   // Escape walks back through the menu, or resumes from pause
       if (e.code === 'Escape' && $('menu').style.display !== 'none') { if (screenNow === 'pause') go(null); else if (screenNow !== 'main' && screenNow !== 'end') show(menuRoot); }
       return;
@@ -1002,6 +1125,7 @@
   window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; firing = false; });
   function pause() {
     if (!G.running) return;
+    document.querySelector('[data-s="pause"] h2').textContent=MODE==='duel'?'Duel en cours · La partie continue':'Pause';
     G.running = false; firing = false; ads = false; stickV.x = stickV.z = 0; menuRoot = 'pause'; show('pause');
     if (document.pointerLockElement && document.exitPointerLock) try { document.exitPointerLock(); } catch (e) { }
   }
@@ -1029,7 +1153,7 @@
     else if (b.dataset.diff) { OPT.diff = +b.dataset.diff; applyOpts(true); }
     else if (b.dataset.q) { OPT.quality = b.dataset.q; applyOpts(true); }
     else if (b.id === 'resume') go(null);
-    else if (b.id === 'restart' || b.id === 'again') go(MODE);
+    else if (b.id === 'restart' || b.id === 'again') { if(MODE==='duel'){toMain();lobby()}else go(MODE); }
     else if (b.id === 'quit' || b.id === 'toMain') toMain();
   });
   $('oSens').addEventListener('input', e => { OPT.sens = e.target.value / 100; applyOpts(true); });
@@ -1212,7 +1336,7 @@
         if (mag > 0.12) {
           speed = (crouch ? 2.2 : ads ? 2.6 : run ? 7.2 : 4.4) * Math.min(1, mag);
           player.pos.addScaledVector(fwd, mz / Math.max(1, mag) * speed * dt).addScaledVector(right, mx / Math.max(1, mag) * speed * dt);
-          collide(player.pos, 0.38);
+          collide(player.pos, 0.38, null, MODE==='duel'?48:HALF);
         }
         if (jumpY > 0 || jumpV > 0) { jumpV -= 18 * dt; jumpY += jumpV * dt; if (jumpY <= 0) { jumpY = jumpV = 0; sound('step'); } }
         player.pos.y = H(player.pos.x, player.pos.z) + jumpY;
@@ -1231,6 +1355,11 @@
       player.obj.rotation.y = player.yaw; animate(player.obj, 0, dt);
     } else { player.obj.position.copy(player.pos); player.obj.rotation.y = player.yaw; animate(player.obj, speed, dt); }
     G.recoil = Math.max(0, G.recoil - dt * 1.6); G.sinceHit += dt;
+    if (MODE==='duel') {
+      $('hurt').style.opacity = Math.max(0,+$('hurt').style.opacity-dt*1.4);
+      if(room?.active)duelTick(dt);
+      return;
+    }
     if (G.sinceHit > 5 && G.hp < 100 && G.hp > 0) { G.hp = Math.min(100, G.hp + 9 * dt); hud(); }
     $('hurt').style.opacity = Math.max(0, +$('hurt').style.opacity - dt * 1.4);
 
@@ -1307,7 +1436,7 @@
   }
 
   function vehHud() {   // boarding prompt, speed and altitude, touch buttons that only apply to machines
-    const near = veh || G.down > 0 ? null : nearVeh();
+    const near = MODE==='duel' || veh || G.down > 0 ? null : nearVeh();
     $('prompt').textContent = near && !touchMode ? 'E — monter : ' + near.D.name : '';
     $('vinfo').textContent = veh ? 'Blindage ' + Math.max(0, Math.round(veh.hp / veh.D.hp * 100)) + ' % · ' + Math.round(Math.abs(veh.speed) * 3.6) + ' km/h' + (veh.D.kind === 'heli' || veh.D.kind === 'plane' ? ' · alt. ' + Math.round(veh.obj.position.y - H(veh.obj.position.x, veh.obj.position.z)) + ' m' : '') : '';
     $('tUse').style.display = veh || near ? 'block' : 'none'; $('tUse').textContent = veh ? 'SORTIR' : 'MONTER';
