@@ -72,6 +72,7 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
   <div id="cross"><i></i><i></i><i></i><i></i></div><div id="hit"></div>
   <canvas id="radar" width="120" height="120"></canvas>
   <div class="box" id="tl">
+    <div id="tlK" style="display:none;max-width:60vw"><div class="dim">OPÉRATION KOMGO</div><strong id="kOrder" style="color:var(--amber);font-size:clamp(15px,2.6vh,23px)"></strong><div id="kDetail"></div></div>
     <div id="tlD" style="display:none"><div class="dim">DUEL · ADVERSAIRE</div><div class="big stencil" id="enemyHP"></div></div>
     <div id="tlS"><div class="dim">Vague</div><div class="big stencil" id="wave">1</div><div class="dim"><span id="left">0</span> ennemis restants</div></div>
     <div id="tlF" style="display:none"><div class="dim">Renforts</div><div class="big stencil"><span id="tkA" style="color:#a9bb7a">80</span><span style="font-size:20px;opacity:.7"> contre </span><span id="tkE" style="color:#e0685c">80</span></div><div class="dim" id="objTxt">Objectif : secteur C</div></div>
@@ -176,6 +177,7 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
       <div class="seg"><button data-diff="0">Recrue</button><button data-diff="1">Soldat</button><button data-diff="2">Vétéran</button></div>
       <h2>Mode de jeu</h2>
       <div class="nav stencil">
+        <button data-go="komgo">MISSION KOMGO<small>Solo ou coop à deux · Infiltration et sauvetage</small></button>
         <button id="openDuel">DUEL EN LIGNE<small>1 contre 1 · Salon privé avec code</small></button>
         <button data-mode="surv">SURVIE<small>Seul contre des vagues d'ennemis de plus en plus nombreuses.</small></button>
         <button data-mode="front">LIGNE DE FRONT<small>Avec votre escouade, prenez les cinq secteurs de la carte.</small></button>
@@ -183,6 +185,16 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
       </div>
     </div>
 
+    <div class="screen" data-s="komgo">
+      <h2>Opération KOMGO · Vallée du fleuve</h2>
+      <p>Élimine la patrouille, traverse le pont et détruis le relais de la base. Libère les deux otages et escorte-les au 4×4.</p>
+      <p>Suis le losange jaune. Reste dans chaque cercle pour valider l’objectif. Approche-toi de ton allié à terre pour le relever.</p>
+      <div class="nav stencil">
+        <button data-mode="komgo">SOLO<small>Départ immédiat en hélicoptère</small></button>
+        <button id="openCoop">COOP À DEUX<small>Créer ou rejoindre un salon privé</small></button>
+        <button class="back" id="backK">‹ RETOUR</button>
+      </div>
+    </div>
     <div class="screen" data-s="duel">
       <h2>DUEL EN LIGNE · 1 CONTRE 1</h2>
       <p>Fusil d’assaut · Trois impacts pour gagner. Le point rouge sur le radar indique ton adversaire.</p>
@@ -245,6 +257,7 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="game.js?v=duel1"></script>
+<script src="komgo.js?v=1"></script>
+<script src="game.js?v=komgo1"></script>
 </body>
 </html>

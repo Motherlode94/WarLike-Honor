@@ -100,7 +100,8 @@
     for (const v of VILLAGES) { const d = Math.hypot(x - v[0], z - v[1]); if (d < 54) { const t = sstep(36, 54, d); h = rawH(v[0], v[1]) * (1 - t) + h * t; } }   // each village sits on a level shelf
     HG[iz * GW + ix] = h;
   }
-  function H(x, z) {   // ground height, exact on the triangles that are drawn
+  let mission=null;
+  function H(x, z) { if (mission) return 0;   // ground height, exact on the triangles that are drawn
     const fx = (x - G0) / GS, fz = (z - G0) / GS, ix = Math.floor(fx), iz = Math.floor(fz);
     if (ix < 0 || iz < 0 || ix >= GN || iz >= GN) return 0;
     const u = fx - ix, v = fz - iz, i = iz * GW + ix, a = HG[i], d = HG[i + 1], b = HG[i + GW], c = HG[i + GW + 1];
@@ -274,6 +275,7 @@
     for (const t of TR) { const gy = H(t[0], t[1]); obstacles.push({ min: [t[0] - 0.32, gy, t[1] - 0.32], max: [t[0] + 0.32, gy + 3.6 * t[2], t[1] + 0.32] }); }
   }
 
+  const world=scene.children.filter(o=>!o.isLight && o!==sun.target);
   function rayBox(o, d, mn, mx) {
     let t0 = 0, t1 = Infinity;
     for (let a = 0; a < 3; a++) {
@@ -530,10 +532,163 @@
     const old = room; room = null;
     if (old) { clearInterval(old.keep); old.ws.close(); }
   }
+  // Dedicated scene, cached between attempts. Restore the original world on exit.
+  let island, partner, side, coopLobby=false;
+  const onMission=()=>MODE==='komgo'||MODE==='coop';
+  function buildIsland(){
+    const root=new THREE.Group(), boxes=[], cube=new THREE.BoxGeometry(), mats=new Map();
+    function mesh(geo,color,x,y,z,w,h,d,parent=root){
+      if(!mats.has(color))mats.set(color,new THREE.MeshLambertMaterial({color}));
+      const o=new THREE.Mesh(geo,mats.get(color));
+      o.position.set(x,y,z);o.scale.set(w,h,d);o.receiveShadow=true;parent.add(o);return o;
+    }
+    const box=(...args)=>mesh(cube,...args);
+    for(const [z,len] of [[-76,128],[62,128]]){
+      box(0x68884b,0,-.55,z,300,1.1,len);
+      box(0xb68b58,0,.01,z,7,.025,len);
+    }
+    box(0x269da2,0,-.28,-7,300,.2,10);
+    for(let i=0;i<22;i++)box(i%2?0x92643c:0xa57948,0,.04,-12.25+i*.5,8,.13,.47);
+    for(const x of [-4,4]){
+      box(0x66442d,x,.78,-7,.14,.12,11);
+      for(let z=-12;z<=-2;z+=2)box(0x593726,x,.47,z,.18,1,.18);
+    }
+    for(const [x,z] of Komgo.huts){
+      box(0xc59762,x,1.6,z,8,3.2,8);
+      boxes.push({min:[x-4,0,z-4],max:[x+4,4,z+4]});
+      for(const s of [-1,1]){
+        box(0x693f29,x+s*2.35,4,z,5.25,.25,9.5).rotation.z=-s*.39;
+        box(0x30291f,x+s*2.5,1.8,z-4.02,1.6,1,.08);
+      }
+      box(0x513927,x,1.14,z-4.02,1.55,2.28,.08);
+      box(0x342f22,x-Math.sign(x)*4.02,1.6,z,.08,1.2,3);
+    }
+    // Seeded groves and palm fronds in four instanced batches.
+    let seed=147;
+    const random=()=>((seed=seed*16807%2147483647)/2147483647);
+    const stems=[],leaves=[],bushes=[],crowns=[],dummy=new THREE.Object3D();
+    function plant(list,x,y,z,w,h,d,yaw=0,tilt=0){
+      dummy.position.set(x,y,z);dummy.scale.set(w,h,d);dummy.rotation.set(0,yaw,tilt,'YXZ');
+      dummy.updateMatrix();list.push(dummy.matrix.clone());
+    }
+    for(let i=0;i<300;i++){
+      const x=(random()<.5?-1:1)*(i<40?8+random()*12:23+random()*58),z=random()*190-95,h=5+random()*10;
+      if(Math.abs(z+7)<6||Komgo.huts.some(([a,b])=>Math.hypot(a-x,b-z)<6))continue;
+      plant(stems,x,h/2,z,.24,h,.24);
+      if(i<90)for(let j=0;j<8;j++){
+        const a=j*Math.PI/4;
+        plant(leaves,x+Math.cos(a)*1.95,h,z-Math.sin(a)*1.95,2.65,.24,.77,a,random()*.72-.5);
+      }else plant(crowns,x,h,z,6,4,6);
+      plant(bushes,x,.45,z,2,1.4,2);
+    }
+    for(const [list,color,geo] of [[stems,0x684732,new THREE.CylinderGeometry(.6,1,1,6)],[leaves,0x58a344],[crowns,0x226445],[bushes,0x438539]]){
+      const o=new THREE.InstancedMesh(geo||new THREE.IcosahedronGeometry(1,0),new THREE.MeshLambertMaterial({color}),list.length);
+      list.forEach((v,i)=>o.setMatrixAt(i,v));root.add(o);
+    }
+    const relay=new THREE.Group();root.add(relay);
+    box(0x3e4a42,3,1.6,16,3,3.2,5,relay);
+    box(0xbcbeb3,3,6,16,.22,10,.22,relay);
+    for(let i=0;i<4;i++)box(0xeb5127,3,5+i*1.6,16,.29,.85,.29,relay);
+    mesh(new THREE.CylinderGeometry(1.3,.3,.85,12),0xf1dfbb,3,9,16,1,1,1,relay).rotation.z=1;
+    for(const s of [-1,1]){
+      box(0x465746,s*8,1.3,18,3.8,2.6,4,relay);
+      box(0x273b32,s*8,2.7,18,4.3,.32,4.5,relay);
+      for(let j=-1;j<=1;j++)box(0x172320,s*8+j,.95,15.95,.58,1.35,.1,relay);
+    }
+    const heli=make('vehicle_attack_helicopter'),truck=make('vehicle_tactical_4x4');
+    const ring=new THREE.Mesh(new THREE.RingGeometry(4.7,5,48),new THREE.MeshBasicMaterial({color:0xffc442,side:THREE.DoubleSide}));
+    ring.rotation.x=-Math.PI/2;
+    const beacon=new THREE.Mesh(new THREE.OctahedronGeometry(.55),ring.material);
+    const civilians=[-1,1].map(s=>{
+      const o=make('soldier_player',new THREE.MeshLambertMaterial({color:0xf0af42}));
+      o.phase=0;o.position.set(s*1.6,0,24);return o;
+    });
+    root.add(heli,truck,ring,beacon,...civilians);
+    return {root,boxes,relay,heli,truck,ring,beacon,civilians,base:obstacles.slice()};
+  }
+  function exitIsland(){
+    if(!mission)return;
+    scene.remove(island.root);for(const obj of island.hidden)obj.visible=true;
+    scene.background.set(0xc9cfc4);scene.fog=new THREE.Fog(0xc9cfc4,90,300);
+    obstacles.splice(0,obstacles.length,...island.base);
+    mission=null;partner=null;
+  }
+  function enterIsland(){
+    island ||= buildIsland();
+    island.hidden=world.filter(o=>o.visible);
+    for(const o of island.hidden)o.visible=false;
+    scene.add(island.root);scene.background.set(0xaddcd2);scene.fog=new THREE.Fog(0xaddcd2,38,116);
+    obstacles.splice(0,obstacles.length,...island.boxes);
+    mission=new Komgo(room?2:1);side=room?.side||0;
+    G.nades=0;cw().res=Infinity;
+    const p=mission.players[side];player.pos.set(p.x,0,p.z);
+    for(const g of mission.guards)newUnit('rifle',1,g.x,g.z);
+    if(room){
+      partner=newUnit('ally',0,-p.x,p.z);
+      const marker=new THREE.Mesh(island.beacon.geometry,new THREE.MeshBasicMaterial({color:0x60edec}));
+      marker.scale.setScalar(.32);marker.position.y=2.3;partner.obj.add(marker);
+    }
+    island.relay.visible=true;hud();missionTick(0);
+  }
+  function conclude(result){
+    leaveRoom();
+    endGame(result==='won'?'KOMGO · MISSION ACCOMPLIE':'KOMGO · MISSION ÉCHOUÉE',
+      result==='won'?'Base détruite · 2 otages évacués en 4×4.':'Équipe à terre. Reprenez depuis la zone de dépose.');
+  }
+  const ordersK=['Insertion en hélicoptère','Neutraliser la patrouille','Détruire le relais de la base','Libérer les deux otages','Extraction en 4×4'];
+  function missionTick(dt){
+    if(MODE==='komgo'){
+      mission.move(0,{...player.pos,yaw:player.yaw,low:crouch,jump:jumpY});
+      mission.tick(dt);
+    }else sendPosition();
+    const {stage,time,players,guards,progress,escort}=mission,p=players[side],mate=players[1-side];
+    const {ring,beacon,heli,truck,civilians,relay}=island;
+    const [x,z]=Komgo.points[stage];
+    ring.position.set(x,.17,z);beacon.position.set(x,3.8+Math.sin(time*3)*.25,z);
+    heli.position.set(-6,Math.max(0,4-time)*2.5+Math.max(0,time-4)*6,-49-Math.max(0,4-time)*4+Math.max(0,time-4)*8);
+    heli.visible=time<9;heli.parts.rotor.rotation.y+=dt*28;heli.parts.tail.rotation.x+=dt*38;
+    truck.position.set(0,0,54+(stage===4?Math.max(0,progress-3)*6:0));
+    if(stage>=3&&relay.visible){relay.visible=false;for(const x of [-6,3,6])blast(new THREE.Vector3(x,1.7,17),5);sound('boom')}
+    for(const c of civilians){c.position.z=escort;c.visible=escort<49;animate(c,escort>24?4:0,dt)}
+    if(p.hp<G.hp)$('hurt').style.opacity=.65;
+    $('hurt').style.opacity=Math.max(0,+$('hurt').style.opacity-dt);
+    G.hp=p.hp;G.down=p.hp?0:1;player.obj.rotation.x=p.hp?0:-1.45;
+    if(partner){
+      partner.obj.visible=true;
+      const o=partner.obj,d=Math.hypot(mate.x-partner.pos.x,mate.z-partner.pos.z);
+      partner.pos.lerp(tmp.set(mate.x,mate.jump||0,mate.z),Math.min(1,dt*17));
+      o.position.copy(partner.pos);o.rotation.y=mate.yaw;o.rotation.x=mate.hp?0:-1.45;
+      o.scale.y=mate.low?.68:1;animate(o,d>.05?4:0,dt);
+      if(mate.shot>=0&&partner.lastShot!==mate.shot){
+        partner.lastShot=mate.shot;
+        const a=partner.pos.clone().setY(1.3);
+        tracer(a,a.clone().add(tmp.set(Math.sin(mate.yaw)*24,0,Math.cos(mate.yaw)*24)),false);
+      }
+    }
+    guards.forEach((g,i)=>{
+      const u=units[i];u.obj.visible=u.alive=g.hp>0&&(i<6||stage===4);
+      if(!u.alive)return;
+      const t=players[g.aim]||p;
+      u.pos.x=g.x;u.obj.position.copy(u.pos);u.obj.rotation.y=Math.atan2(t.x-g.x,t.z-g.z);
+      animate(u.obj,1,dt);
+      if(g.aim>=0&&u.lastFire!==g.fire){
+        u.lastFire=g.fire;tracer(u.pos.clone().setY(1.35),new THREE.Vector3(t.x,1,t.z),true);sound('eshot');
+      }
+    });
+    const distance=Math.round(Math.hypot(player.pos.x-x,player.pos.z-z));
+    const patrol=stage===1&&guards.slice(0,2).some(g=>g.hp);
+    $('kOrder').textContent=!p.hp?'À terre · Attends ton allié':mate&&!mate.hp?'Rejoins ton allié pour le relever':stage===1&&!patrol?'Sécuriser le village':ordersK[stage];
+    $('kDetail').textContent=(!stage?'Dépose dans '+Math.ceil(4-time)+' s':patrol?guards.slice(0,2).filter(g=>g.hp).length+' gardes':distance>=5?'Losange jaune · '+distance+' m':stage===4&&!progress?'Regroupez-vous avec les otages':'Restez dans le cercle · '+Math.floor(100*progress/(stage===4?4:stage===2?3:1.5))+' %')+(mate?' · Allié '+Math.ceil(mate.hp)+' PV':'');
+    hud();
+    if(mission.result)conclude(mission.result);
+  }
   function lobby(message = '') {
     leaveRoom();
+    document.querySelector('[data-s="duel"] h2').textContent=coopLobby?'KOMGO · COOP À DEUX':'DUEL EN LIGNE · 1 CONTRE 1';
+    document.querySelector('[data-s="duel"] p').textContent=coopLobby?'Partage le code avec ton allié. Restez ensemble jusqu’à l’extraction.':'Fusil d’assaut · Trois impacts pour gagner. Le point rouge sur le radar indique ton adversaire.';
     $('duelStatus').textContent = message;
     $('roomCode').textContent = '';
+    $('joinCode').previousElementSibling.textContent=coopLobby?'Ou entre le code de ton allié':'Ou entre le code de ton adversaire';
     $('duelEntry').hidden = false;
     $('readyDuel').hidden = true;
     show('duel');
@@ -545,7 +700,7 @@
     leaveRoom();
     $('duelEntry').hidden = true;
     $('duelStatus').textContent = 'Connexion…';
-    const ws = new WebSocket('wss://warlike-honor-duel.warlikeofficiel.workers.dev/' + code + (create ? '?create' : ''));
+    const ws = new WebSocket('wss://warlike-honor-'+(coopLobby?'komgo':'duel')+'.warlikeofficiel.workers.dev/' + code + (create ? '?create' : ''));
     const r = room = {ws, code, last:0, incoming:null, active:false};
     r.keep = setInterval(()=>{ if(ws.readyState===1) ws.send('{"type":"ping"}'); },8000);
     setTimeout(()=>{if(room===r && r.side===undefined) lobby('Connexion impossible. Réessaie.');},12000);
@@ -554,7 +709,7 @@
       if (!r.active) { lobby(msg); return; }
       leaveRoom(); endGame(title,msg);
     }
-    ws.onclose = ()=>finish('DUEL INTERROMPU','Connexion fermée. Crée ou rejoins un autre salon.');
+    ws.onclose = ()=>finish(coopLobby?'COOP INTERROMPUE':'DUEL INTERROMPU','Connexion fermée. Crée ou rejoins un autre salon.');
     ws.onmessage = event=>{
       if(room!==r)return;
       const m = JSON.parse(event.data);
@@ -562,13 +717,17 @@
       if (m.type==='seat') {
         r.side=m.side;
         $('roomCode').textContent=code;
-        $('duelStatus').textContent='Partage ce code avec ton adversaire. En attente…';
+        $('duelStatus').textContent=coopLobby?'Partage ce code avec ton allié. En attente…':'Partage ce code avec ton adversaire. En attente…';
       } else if (m.type==='paired') {
-        $('duelStatus').textContent='Adversaire connecté. Les deux joueurs doivent être prêts.';
+        $('duelStatus').textContent='Deux joueurs connectés. Les deux joueurs doivent être prêts.';
         $('readyDuel').hidden=false;
       } else if (m.type==='start') {
         r.active=true;
-        go('duel');
+        go(coopLobby?'coop':'duel');
+      } else if(m.type==='state'&&r.active&&MODE==='coop'){
+        mission=m.mission;
+      } else if(m.type==='complete'&&MODE==='coop'){
+        conclude(m.result);
       } else if(m.type==='move') {
         r.incoming=m;
       } else if(m.type==='shot' && r.active) {
@@ -588,7 +747,7 @@
         }
         hud();
       } else if(m.type==='end') {
-        if(m.reason)return finish('FIN DU DUEL',m.reason);
+        if(m.reason)return finish(coopLobby?'FIN DE LA COOP':'FIN DU DUEL',m.reason);
         finish(m.winner===r.side?'VICTOIRE':'DÉFAITE','Duel terminé · Salon '+code);
       }
     };
@@ -610,7 +769,9 @@
     e.obj.position.copy(e.pos); e.obj.rotation.y=m.yaw; e.obj.scale.y=m.low?0.68:1;
     animate(e.obj,Math.hypot(e.pos.x-oldX,e.pos.z-oldZ)/Math.max(dt,0.001),dt);
   }
-  $('openDuel').onclick=()=>lobby();
+  $('openDuel').onclick=()=>{coopLobby=false;lobby()};
+  $('backK').onclick=()=>show('modes');
+  $('openCoop').onclick=()=>{coopLobby=true;lobby()};
   $('createDuel').onclick=()=>connectRoom(true);
   $('joinDuel').onclick=()=>connectRoom(false);
   $('readyDuel').onclick=()=>{
@@ -618,7 +779,7 @@
     room.ws.send('{"type":"ready"}'); $('readyDuel').hidden=true;
     $('duelStatus').textContent="Prêt · En attente de l’autre joueur…";
   };
-  $('exitDuel').onclick=()=>{leaveRoom();show('modes')};
+  $('exitDuel').onclick=()=>{leaveRoom();show(coopLobby?'komgo':'modes')};
   window.addEventListener('pagehide',leaveRoom);
   function hud() {
     if (MODE === 'duel' && room?.enemy) $('enemyHP').textContent=room.enemy.hp+' PV';
@@ -643,11 +804,12 @@
   }
   function setMode(m) {
     MODE = m; const f = m === 'front';
-    const duel=m==='duel';
-    $('tlD').style.display=duel?'':'none';
+    const duel=m==='duel'||onMission();
+    $('tlK').style.display=onMission()?'':'none';
+    $('tlD').style.display=m==='duel'?'':'none';
     $('tr').style.display=duel?'none':'';
     $('touch').classList.toggle('duelling',duel);
-    $('restart').style.display=duel?'none':'';
+    $('restart').style.display=duel&&m!=='komgo'?'none':'';
     $('tlS').style.display = f || duel ? 'none' : ''; $('tlF').style.display = f ? '' : 'none';
     $('sectors').style.display = f ? 'flex' : 'none'; $('squad').style.display = f ? '' : 'none';
     $('bestLine').style.display = f ? 'none' : ''; sectorRoot.visible = f; $('tOrders').style.display = f ? 'flex' : 'none';
@@ -780,6 +942,7 @@
     menuRoot = 'main'; show('end');
   }
   function toMain() {
+    exitIsland();
     leaveRoom();   // leave the current game and return to the title menu
     for (const e of units) scene.remove(e.obj);
     for (const g of grenades) scene.remove(g.obj);
@@ -851,6 +1014,7 @@
     newUnit(kind, 1, Math.max(-HALF, Math.min(HALF, player.pos.x + Math.cos(a) * r)), Math.max(-HALF, Math.min(HALF, player.pos.z + Math.sin(a) * r)));
   }
   function reset(mode) {
+    exitIsland();
     for (const e of units) scene.remove(e.obj);
     for (const g of grenades) scene.remove(g.obj);
     units = []; grenades.length = 0; queue = []; resetVehicles();
@@ -859,6 +1023,7 @@
     P.alive = true; player.yaw = 0; player.pitch = 0.05; player.obj.rotation.x = 0;
     setMode(mode);
     clearPickups();
+    if(onMission())return enterIsland();
     if(mode==='duel'){
       const z=room.side?14:-14;
       player.pos.set(0,0,z); player.yaw=room.side?Math.PI:0; player.pitch=0.023;
@@ -954,7 +1119,13 @@
     flash.getWorldPosition(muzzle); tracer(muzzle.clone(), h.end, false);
     flash.visible = true; flash.rotation.z = Math.random() * 3; setTimeout(() => flash.visible = false, 45);
     player.pitch -= w.kick;
-    if (MODE==='duel') {
+    if (onMission()){
+      sound('shot',w);
+      const id=h.target?.id??-1;
+      if(id>=0){$('hit').className='';$('hit').style.opacity=1;setTimeout(()=>$('hit').style.opacity=0,120)}
+      if(room?.ws.readyState===1){sendPosition(true);room.ws.send(JSON.stringify({type:'shot',id}))}
+      else if(MODE==='komgo')mission.shoot(0,id);
+    } else if (MODE==='duel') {
       sound('shot',w);
       if(room?.ws.readyState===1){
         sendPosition(true);
@@ -965,7 +1136,7 @@
     hud();
   }
   function setWeapon(i) {
-    if(MODE==="duel" && i!==0)return;
+    if((MODE==="duel"||onMission()) && i!==0)return;
     wi = (i + WEAP.length) % WEAP.length; G.reload = 0; G.cool = Math.max(G.cool, 0.25);
     setGun(player.obj, cw().model); player.obj.gun.add(flash); flash.position.set(0, 0.04, MODELS[cw().model].box.max.z + 0.05); hud();
   }
@@ -1018,7 +1189,7 @@
     blast(p, 8); sound('boom'); hurtPlayer(35, true); banner(v.D.name.toUpperCase() + ' DÉTRUIT');
   }
   function useKey() {
-    if(MODE==="duel")return;   // E: get in the nearest machine, or get out
+    if(MODE==="duel"||onMission())return;   // E: get in the nearest machine, or get out
     if (!G.running || G.down > 0) return;
     if (!veh) { const v = nearVeh(); if (v) enterVeh(v); return; }
     if (veh.obj.position.y > H(veh.obj.position.x, veh.obj.position.z) + 0.3) return banner('POSEZ-VOUS POUR SORTIR');
@@ -1081,7 +1252,7 @@
   }
   function startReload() { const w = cw(); if (veh || G.reload > 0 || w.ammo === w.mag || w.res <= 0) return; G.reload = w.reload; sound('click'); hud(); }
   function throwGrenade() {
-    if(MODE==="duel")return;
+    if(MODE==="duel"||onMission())return;
     if (veh) return vehSecondary();
     if (G.nades <= 0 || G.over || G.down > 0) return;
     G.nades--; hud();
@@ -1097,14 +1268,14 @@
     player.yaw -= dx * k; player.pitch = Math.max(-0.6, Math.min(0.9, player.pitch + dy * k * (OPT.invert ? -1 : 1)));
   }
   document.addEventListener('mousemove', e => { if (G.running) look(e.movementX || 0, e.movementY || 0); });
-  canvas.addEventListener('mousedown', e => { if (!G.running) return; if (MODE==='duel' && !locked && !touchMode) canvas.requestPointerLock?.()?.catch?.(()=>{});
+  canvas.addEventListener('mousedown', e => { if (!G.running) return; if (room && !locked && !touchMode) canvas.requestPointerLock?.()?.catch?.(()=>{});
     if (e.button === 0) firing = true; if (e.button === 2) ads = true; });
   window.addEventListener('mouseup', e => { if (e.button === 2) ads = false; else firing = false; });
   canvas.addEventListener('wheel', e => { if (G.running && !veh) setWeapon(wi + (e.deltaY > 0 ? 1 : -1)); }, { passive: true });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   window.addEventListener('keydown', e => {
     keys[e.code] = true;
-    if(e.code==='Escape' && !G.running && screenNow==='duel'){leaveRoom();show('modes');return}
+    if(e.code==='Escape' && !G.running && screenNow==='duel'){leaveRoom();show(coopLobby?'komgo':'modes');return}
     if (!G.running) {   // Escape walks back through the menu, or resumes from pause
       if (e.code === 'Escape' && $('menu').style.display !== 'none') { if (screenNow === 'pause') go(null); else if (screenNow !== 'main' && screenNow !== 'end') show(menuRoot); }
       return;
@@ -1125,7 +1296,7 @@
   window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; firing = false; });
   function pause() {
     if (!G.running) return;
-    document.querySelector('[data-s="pause"] h2').textContent=MODE==='duel'?'Duel en cours · La partie continue':'Pause';
+    document.querySelector('[data-s="pause"] h2').textContent=MODE==='coop'?'KOMGO · La mission continue':MODE==='duel'?'Duel en cours · La partie continue':'Pause';
     G.running = false; firing = false; ads = false; stickV.x = stickV.z = 0; menuRoot = 'pause'; show('pause');
     if (document.pointerLockElement && document.exitPointerLock) try { document.exitPointerLock(); } catch (e) { }
   }
@@ -1153,7 +1324,7 @@
     else if (b.dataset.diff) { OPT.diff = +b.dataset.diff; applyOpts(true); }
     else if (b.dataset.q) { OPT.quality = b.dataset.q; applyOpts(true); }
     else if (b.id === 'resume') go(null);
-    else if (b.id === 'restart' || b.id === 'again') { if(MODE==='duel'){toMain();lobby()}else go(MODE); }
+    else if (b.id === 'restart' || b.id === 'again') { if(MODE==='duel'||MODE==='coop'){toMain();lobby()}else go(MODE); }
     else if (b.id === 'quit' || b.id === 'toMain') toMain();
   });
   $('oSens').addEventListener('input', e => { OPT.sens = e.target.value / 100; applyOpts(true); });
@@ -1324,6 +1495,7 @@
   }
 
   function update(dt) {
+    if(mission&&!mission.stage){missionTick(dt);return}
     // player
     let speed = 0;
     if (G.down <= 0) {
@@ -1336,7 +1508,15 @@
         if (mag > 0.12) {
           speed = (crouch ? 2.2 : ads ? 2.6 : run ? 7.2 : 4.4) * Math.min(1, mag);
           player.pos.addScaledVector(fwd, mz / Math.max(1, mag) * speed * dt).addScaledVector(right, mx / Math.max(1, mag) * speed * dt);
-          collide(player.pos, 0.38, null, MODE==='duel'?48:HALF);
+          collide(player.pos, 0.38, null, mission?59:MODE==='duel'?48:HALF);
+          if(mission){
+            const a=player.pos;
+            a.x=clampN(a.x,24);
+            if(Math.abs(a.z+7)<5.4&&Math.abs(a.x)>3.65){
+              if(Math.abs(a.z+7)<5.01)a.x=clampN(a.x,3.65);
+              else a.z=-7+Math.sign(a.z+7)*5.4;
+            }
+          }
         }
         if (jumpY > 0 || jumpV > 0) { jumpV -= 18 * dt; jumpY += jumpV * dt; if (jumpY <= 0) { jumpY = jumpV = 0; sound('step'); } }
         player.pos.y = H(player.pos.x, player.pos.z) + jumpY;
@@ -1355,6 +1535,7 @@
       player.obj.rotation.y = player.yaw; animate(player.obj, 0, dt);
     } else { player.obj.position.copy(player.pos); player.obj.rotation.y = player.yaw; animate(player.obj, speed, dt); }
     G.recoil = Math.max(0, G.recoil - dt * 1.6); G.sinceHit += dt;
+    if(mission){missionTick(dt);return}
     if (MODE==='duel') {
       $('hurt').style.opacity = Math.max(0,+$('hurt').style.opacity-dt*1.4);
       if(room?.active)duelTick(dt);
@@ -1417,6 +1598,15 @@
     const fv = aim ? cw().zoom : baseFov; if (Math.abs(fv - fovNow) > 0.05) { fovNow += (fv - fovNow) * 0.3; camera.fov = fovNow; camera.updateProjectionMatrix(); }
     player.obj.visible = scope ? false : !veh || !!veh.D.seat; $('scope').style.display = scope ? 'block' : 'none'; $('cross').style.display = scope ? 'none' : 'block';
     camera.lookAt(tmp.copy(camera.position).add(camDir));
+    if(mission?.stage===4&&mission.progress>3){
+      const o=island.truck.position;
+      player.obj.visible=false;if(partner)partner.obj.visible=false;
+      camera.position.set(6,4,45);camera.lookAt(o);$('cross').style.display='none';
+    }else if(mission&&!mission.stage){
+      const o=island.heli.position;
+      camera.position.set(o.x+9,o.y+5,o.z-12);camera.lookAt(o);
+      player.obj.visible=false;$('cross').style.display='none';
+    }
     sun.target.position.copy(player.pos); sun.position.copy(player.pos).add(tmp.set(30, 60, 22));
   }
 
@@ -1431,12 +1621,16 @@
       if (sq) radar.fillRect(60 + rx * k - r, 60 + ry * k - r, r * 2, r * 2);
       else { radar.beginPath(); radar.arc(60 + rx * k, 60 + ry * k, r, 0, 7); radar.fill(); }
     };
+    if(mission){
+      dot(...Komgo.points[mission.stage],'#ffca42',4,true);
+      if(partner)dot(partner.pos.x,partner.pos.z,'#60edec',5);
+    }
     if (MODE === 'front') { const o = SECT[Math.min(4, front.a)]; dot(o.x, o.z, '#e3b23c', 5, true); }
     for (const e of units) if (e.alive && !e.aboard && !e.crewOf) dot(e.pos.x, e.pos.z, e.team === 0 ? (e.squad ? '#e3b23c' : '#a9bb7a') : e.kind === 'heavy' ? '#ff8a30' : '#c23b2e', e.T.veh ? 4 : e.kind === 'heavy' ? 4 : e.team === 0 ? 2.5 : 3, !!e.T.veh);
   }
 
   function vehHud() {   // boarding prompt, speed and altitude, touch buttons that only apply to machines
-    const near = MODE==='duel' || veh || G.down > 0 ? null : nearVeh();
+    const near = mission || MODE==='duel' || veh || G.down > 0 ? null : nearVeh();
     $('prompt').textContent = near && !touchMode ? 'E — monter : ' + near.D.name : '';
     $('vinfo').textContent = veh ? 'Blindage ' + Math.max(0, Math.round(veh.hp / veh.D.hp * 100)) + ' % · ' + Math.round(Math.abs(veh.speed) * 3.6) + ' km/h' + (veh.D.kind === 'heli' || veh.D.kind === 'plane' ? ' · alt. ' + Math.round(veh.obj.position.y - H(veh.obj.position.x, veh.obj.position.z)) + ' m' : '') : '';
     $('tUse').style.display = veh || near ? 'block' : 'none'; $('tUse').textContent = veh ? 'SORTIR' : 'MONTER';
@@ -1477,7 +1671,7 @@ function tuneResolution(now) {
     effects(dt); placeCamera(); renderer.render(scene, camera);
     if (!window.__manual) requestAnimationFrame(frame);
   }
-  window.__wh = { supplies, pickups, drop, H, setWeapon, cw, WEAP, jump, state: () => ({ crouch, ads, jumpY, wi, camNow }), setAds: v => ads = v, setCrouch: v => crouch = v, vehicles, useKey, nextWave, enterVeh, veh: () => veh, G, player, frame, units: () => units, keys, SECT, front, tickets: () => tickets, setFiring: v => firing = v };
+  window.__wh = { mission:()=>mission, supplies, pickups, drop, H, setWeapon, cw, WEAP, jump, state: () => ({ crouch, ads, jumpY, wi, camNow }), setAds: v => ads = v, setCrouch: v => crouch = v, vehicles, useKey, nextWave, enterVeh, veh: () => veh, G, player, frame, units: () => units, keys, SECT, front, tickets: () => tickets, setFiring: v => firing = v };
   hud();
   requestAnimationFrame(frame);
 })().catch(err => {
