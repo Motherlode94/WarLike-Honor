@@ -480,7 +480,7 @@
   const keys = {};
   let menuRoot = 'main', screenNow = 'main';
   function show(s) {
-    screenNow = s; $('touch').classList.remove('on'); $('menu').style.display = 'flex';
+    if(s==='komgo')refreshCampaignMenu();screenNow = s; $('touch').classList.remove('on'); $('menu').style.display = 'flex';
     for (const el of document.querySelectorAll('.screen')) el.classList.toggle('on', el.dataset.s === s);
     $('menu').scrollTop = 0;
   }
@@ -533,8 +533,129 @@
     if (old) { clearInterval(old.keep); old.ws.close(); }
   }
   // Dedicated scene, cached between attempts. Restore the original world on exit.
-  let island, partner, side, coopLobby=false;
-  const onMission=()=>MODE==='komgo'||MODE==='coop';
+  let island, partner, side, coopLobby=false, campaignLobby=false, campaignIsland=null, campaignRevision=-1, campaignKey='', campaignResume=false;
+  const onCampaign=()=>MODE==='campaign'||MODE==='campaign-coop';
+  const networkCampaign=()=>MODE==='campaign-coop';
+  const onMission=()=>MODE==='komgo'||MODE==='coop'||onCampaign();
+  const checkpointKey='wh_komgo_campaign_v2';
+  function savedCampaign(){
+    try{return JSON.parse(localStorage.getItem(checkpointKey)||'null')}catch{return null}
+  }
+  function refreshCampaignMenu(){
+    const save=savedCampaign(),resume=$('resumeCampaign');
+    resume.hidden=!save||save.version!==2||!KomgoCampaign.chapters[save.chapter];resume.style.display=resume.hidden?'none':'';
+    if(!resume.hidden)resume.querySelector('small').textContent=KomgoCampaign.chapters[save.chapter].name+' · objectif '+(save.stage+1);
+    $('openCampaignCoop').disabled=!globalThis.WARLIKE_CAMPAIGN_WS;
+  }
+  function saveCampaign(){
+    if(MODE!=='campaign')return;
+    try{localStorage.setItem(checkpointKey,JSON.stringify(mission.checkpoint()));refreshCampaignMenu()}catch{}
+  }
+  function removeCampaignMap(){
+    if(!campaignIsland)return;
+    scene.remove(campaignIsland.root);
+    campaignIsland.root.traverse(o=>{if(o.userData.campaignOwn){o.geometry?.dispose();o.material?.dispose()}});
+    campaignIsland=null;
+  }
+  function buildCampaignMap(chapter){
+    const c=KomgoCampaign.chapters[chapter],map=KomgoCampaign.layout(chapter);
+    const root=new THREE.Group(),boxes=[],cube=new THREE.BoxGeometry(),mats=new Map(),owned=[];
+    const groundColor={river:0x68884b,forest:0x597c47,town:0x7d8268,plateau:0x8e8761,dry:0xa69b68}[c.biome];
+    function material(color){if(!mats.has(color))mats.set(color,new THREE.MeshLambertMaterial({color}));return mats.get(color)}
+    function box(color,x,y,z,w,h,d){
+      const o=new THREE.Mesh(cube,material(color));o.position.set(x,y,z);o.scale.set(w,h,d);o.receiveShadow=true;root.add(o);return o;
+    }
+    if(map.river){
+      box(groundColor,0,-.55,-127.5,480,1.1,245);box(groundColor,0,-.55,127.5,480,1.1,245);
+      box(0x298e9a,0,-.28,0,480,.2,10);box(0xa57948,0,.03,0,8.5,.1,12);
+      for(const x of [-4.3,4.3])box(0x66442d,x,.6,0,.15,.65,12);
+    }else box(groundColor,0,-.55,0,480,1.1,480);
+    const route=[c.start,...c.route];
+    for(let i=1;i<route.length;i++){
+      const [x,z]=route[i-1],[a,b]=route[i],d=Math.hypot(a-x,b-z);
+      const road=box(0xb8a27a,(x+a)/2,.016,(z+b)/2,6,.025,d);road.rotation.y=Math.atan2(a-x,b-z);
+    }
+    for(const {x,z} of map.huts){
+      box(0xc59762,x,1.6,z,8,3.2,8);boxes.push({min:[x-4,0,z-4],max:[x+4,4,z+4]});
+      for(const side of [-1,1])box(0x693f29,x+side*2.35,4,z,5.25,.25,9.5).rotation.z=-side*.39;
+      box(0x543b28,x,1.14,z-4.02,1.55,2.28,.08);
+    }
+    for(const [x,z] of c.route){
+      box(0x404c3b,x+9,.7,z+5,3,1.4,2);
+      box(0x404c3b,x-9,.7,z-5,3,1.4,2);
+      // Colored landmark to visually distinguish each objective.
+      box(0x847b52,x+10,1.1,z-8,2,2.2,2);
+    }
+    let seed=chapter*1359+147;
+    const random=()=>((seed=seed*16807%2147483647)/2147483647),dummy=new THREE.Object3D(),trunks=[],crowns=[];
+    const sample=(list,x,y,z,w,h,d)=>{dummy.position.set(x,y,z);dummy.scale.set(w,h,d);dummy.updateMatrix();list.push(dummy.matrix.clone())};
+    for(let i=0;i<470;i++){
+      const x=random()*450-225,z=random()*450-225,h=4+random()*5;
+      if(map.river&&Math.abs(z)<12||map.huts.some(p=>Math.hypot(p.x-x,p.z-z)<9)||route.some(([a,b])=>Math.hypot(a-x,b-z)<27))continue;
+      // Avoid trunks on the actual connecting roads.
+      if(route.slice(1).some(([a,b],j)=>{const [u,v]=route[j],dx=a-u,dz=b-v,t=Math.max(0,Math.min(1,((x-u)*dx+(z-v)*dz)/(dx*dx+dz*dz)));return Math.hypot(x-u-t*dx,z-v-t*dz)<5}))continue;
+      sample(trunks,x,h/2,z,.33,h,.33);sample(crowns,x,h,z,4.5,4,4.5);
+    }
+    for(const [list,geo,color] of [[trunks,new THREE.CylinderGeometry(.6,1,1,5),0x6c5135],[crowns,new THREE.IcosahedronGeometry(1,0),0x3e713e]]){
+      const o=new THREE.InstancedMesh(geo,material(color),list.length);list.forEach((v,i)=>o.setMatrixAt(i,v));root.add(o);owned.push(geo);
+    }
+    const ring=new THREE.Mesh(new THREE.RingGeometry(8.7,9,48),new THREE.MeshBasicMaterial({color:0xffc442,side:THREE.DoubleSide}));ring.rotation.x=-Math.PI/2;
+    const beacon=new THREE.Mesh(new THREE.OctahedronGeometry(.7),ring.material);
+    const civilianMats=[];const civilians=map.villagers.map((_,i)=>{const mat=new THREE.MeshLambertMaterial({color:[0xbfb7a2,0x6799ab,0xd4a15b,0x9e8caf][i%4]});civilianMats.push(mat);const o=make('soldier_player',mat);o.phase=0;o.position.set(map.villagers[i].x,0,map.villagers[i].z);return o});
+    const escorted=Array.from({length:3},(_,i)=>{const mat=new THREE.MeshLambertMaterial({color:0xf0af42});civilianMats.push(mat);const o=make('soldier_player',mat);o.phase=0;o.visible=false;return o});
+    root.add(ring,beacon,...civilians,...escorted);scene.add(root);
+    // Shared model meshes/materials are preserved; dispose only this level's new assets.
+    return {root,chapter,boxes,ring,beacon,civilians,escorted,dispose:()=>{cube.dispose();owned.forEach(g=>g.dispose());mats.forEach(m=>m.dispose());ring.geometry.dispose();ring.material.dispose();beacon.geometry.dispose();civilianMats.forEach(m=>m.dispose());}};
+  }
+  function syncCampaignVisuals(force=false){
+    const changed=!campaignIsland||campaignIsland.chapter!==mission.chapter;
+    if(changed){
+      if(campaignIsland){campaignIsland.dispose();removeCampaignMap()}
+      campaignIsland=buildCampaignMap(mission.chapter);
+      obstacles.splice(0,obstacles.length,...campaignIsland.boxes);
+      scene.background.set(0xb4ccc4);scene.fog=new THREE.Fog(0xb4ccc4,65,215);
+      const p=mission.players[side];player.pos.set(p.x,0,p.z);player.yaw=p.yaw;player.obj.position.copy(player.pos);
+    }
+    if(force||changed||campaignRevision!==mission.revision){
+      for(const u of units)scene.remove(u.obj);units=[];partner=null;
+      for(const g of mission.guards){const u=newUnit('rifle',1,g.x,g.z);u.pos.set(g.x,0,g.z)}
+      if(room){const mate=mission.players[1-side];partner=newUnit('ally',0,mate.x,mate.z)}
+      campaignRevision=mission.revision;
+    }
+    const key=mission.chapter+':'+mission.stage;
+    if(key!==campaignKey){campaignKey=key;banner(KomgoCampaign.chapters[mission.chapter].name+' · '+mission.order);saveCampaign()}
+  }
+  function enterCampaign(){
+    island={base:obstacles.slice(),hidden:world.filter(o=>o.visible)};
+    for(const o of island.hidden)o.visible=false;
+    side=room?.side||0;campaignRevision=-1;campaignKey='';
+    mission=new KomgoCampaign(room?2:1,campaignResume?savedCampaign():null);campaignResume=false;
+    G.nades=0;cw().res=Infinity;
+    syncCampaignVisuals(true);missionTick(0);
+  }
+  function campaignTick(dt){
+    if(MODE==='campaign'){
+      if(!mission.move(0,{...player.pos,yaw:player.yaw,low:crouch,jump:jumpY},dt)){const p=mission.players[side];player.pos.x=p.x;player.pos.z=p.z;}
+      mission.tick(dt);
+    }else {const p=mission.players[side];if(Math.hypot(player.pos.x-p.x,player.pos.z-p.z)>3){player.pos.x=p.x;player.pos.z=p.z}sendPosition()}
+    syncCampaignVisuals();
+    const p=mission.players[side],mate=mission.players[1-side],map=campaignIsland,t=KomgoCampaign.chapters[mission.chapter].route[mission.stage];
+    map.ring.position.set(t[0],.17,t[1]);map.beacon.position.set(t[0],3.8+Math.sin(mission.time*3)*.25,t[1]);
+    if(p.hp<G.hp)$('hurt').style.opacity=.65;
+    $('hurt').style.opacity=Math.max(0,+$('hurt').style.opacity-dt);G.hp=p.hp;G.down=p.hp?0:1;player.obj.rotation.x=p.hp?0:-1.45;
+    if(partner&&mate){partner.pos.lerp(tmp.set(mate.x,mate.jump||0,mate.z),Math.min(1,dt*17));partner.obj.position.copy(partner.pos);partner.obj.rotation.y=mate.yaw;partner.obj.rotation.x=mate.hp?0:-1.45;animate(partner.obj,4,dt)}
+    mission.guards.forEach((g,i)=>{const u=units[i];if(!u)return;u.obj.visible=u.alive=g.hp>0;if(!g.hp)return;
+      const t=mission.players[g.aim]||p;u.pos.set(g.x,0,g.z);u.obj.position.copy(u.pos);u.obj.rotation.y=Math.atan2(t.x-g.x,t.z-g.z);animate(u.obj,1,dt);
+      if(g.aim>=0&&u.lastFire!==g.fire){u.lastFire=g.fire;tracer(u.pos.clone().setY(1.35),new THREE.Vector3(t.x,1,t.z),true);if(u.pos.distanceTo(player.pos)<55)sound('eshot')}
+    });
+    mission.civilians.forEach((c,i)=>{const o=map.civilians[i];if(!o)return;o.visible=!c.hiding;const dx=c.x-o.position.x,dz=c.z-o.position.z;o.position.set(c.x,0,c.z);if(Math.hypot(dx,dz)>.02)o.rotation.y=Math.atan2(dx,dz);animate(o,c.fleeing&&!c.hiding?4.8:0,dt)});
+    map.escorted.forEach((o,i)=>{o.visible=!!mission.escort;if(mission.escort){const x=mission.escort.x+(i-1)*1.25,z=mission.escort.z;const dx=x-o.position.x,dz=z-o.position.z;o.position.set(x,0,z);if(Math.hypot(dx,dz)>.02)o.rotation.y=Math.atan2(dx,dz);animate(o,Math.hypot(dx,dz)>.02?3:0,dt)}});
+    const left=mission.guards.filter(g=>g.hp).length,d=Math.round(Math.hypot(player.pos.x-t[0],player.pos.z-t[1]));
+    $('kOrder').textContent=!p.hp?'À terre · Attends ton allié':mate&&!mate.hp?'Rejoins ton allié pour le relever':mission.order;
+    $('kDetail').textContent=KomgoCampaign.chapters[mission.chapter].name+' · '+(mission.stage+1)+'/9 · '+d+' m'+(left?' · '+left+' adversaires':'')+(mission.task==='defend'?' · Vague '+mission.wave+'/'+mission.totalWaves:'')+(mission.escort?' · Escorte '+mission.progress+' %':'')+' · Civils protégés : '+mission.saved;
+    hud();
+    if(mission.result){const won=mission.result==='won';if(won&&MODE==='campaign')try{localStorage.removeItem(checkpointKey);refreshCampaignMenu()}catch{}leaveRoom();endGame(won?'KOMGO · CAMPAGNE TERMINÉE':'KOMGO · REPRENDRE LE CHECKPOINT',won?'5 chapitres terminés · '+mission.saved+' civils évacués.':'L’équipe est à terre. Le dernier objectif est sauvegardé en solo.')}
+  }
   function buildIsland(){
     const root=new THREE.Group(), boxes=[], cube=new THREE.BoxGeometry(), mats=new Map();
     function mesh(geo,color,x,y,z,w,h,d,parent=root){
@@ -608,12 +729,13 @@
   }
   function exitIsland(){
     if(!mission)return;
-    scene.remove(island.root);for(const obj of island.hidden)obj.visible=true;
+    if(campaignIsland){campaignIsland.dispose();removeCampaignMap();}else scene.remove(island.root);for(const obj of island.hidden)obj.visible=true;
     scene.background.set(0xc9cfc4);scene.fog=new THREE.Fog(0xc9cfc4,90,300);
     obstacles.splice(0,obstacles.length,...island.base);
-    mission=null;partner=null;
+    mission=null;partner=null;if(!island.root)island=null;
   }
   function enterIsland(){
+    if(onCampaign())return enterCampaign();
     island ||= buildIsland();
     island.hidden=world.filter(o=>o.visible);
     for(const o of island.hidden)o.visible=false;
@@ -637,6 +759,7 @@
   }
   const ordersK=['Insertion en hélicoptère','Neutraliser la patrouille','Détruire le relais de la base','Libérer les deux otages','Extraction en 4×4'];
   function missionTick(dt){
+    if(onCampaign())return campaignTick(dt);
     if(MODE==='komgo'){
       mission.move(0,{...player.pos,yaw:player.yaw,low:crouch,jump:jumpY});
       mission.tick(dt);
@@ -700,7 +823,7 @@
     leaveRoom();
     $('duelEntry').hidden = true;
     $('duelStatus').textContent = 'Connexion…';
-    const ws = new WebSocket('wss://warlike-honor-'+(coopLobby?'komgo':'duel')+'.warlikeofficiel.workers.dev/' + code + (create ? '?create' : ''));
+    const ws = new WebSocket(campaignLobby?globalThis.WARLIKE_CAMPAIGN_WS.replace(/\/$/,'')+'/'+code+(create?'?create':''):'wss://warlike-honor-'+(coopLobby?'komgo':'duel')+'.warlikeofficiel.workers.dev/' + code + (create ? '?create' : ''));
     const r = room = {ws, code, last:0, incoming:null, active:false};
     r.keep = setInterval(()=>{ if(ws.readyState===1) ws.send('{"type":"ping"}'); },8000);
     setTimeout(()=>{if(room===r && r.side===undefined) lobby('Connexion impossible. Réessaie.');},12000);
@@ -723,11 +846,11 @@
         $('readyDuel').hidden=false;
       } else if (m.type==='start') {
         r.active=true;
-        go(coopLobby?'coop':'duel');
-      } else if(m.type==='state'&&r.active&&MODE==='coop'){
+        go(campaignLobby?'campaign-coop':coopLobby?'coop':'duel');
+      } else if(m.type==='state'&&r.active&&(MODE==='coop'||networkCampaign())){
         mission=m.mission;
-      } else if(m.type==='complete'&&MODE==='coop'){
-        conclude(m.result);
+      } else if(m.type==='complete'&&(MODE==='coop'||networkCampaign())){
+        if(networkCampaign()){mission.result=m.result;campaignTick(0)}else conclude(m.result);
       } else if(m.type==='move') {
         r.incoming=m;
       } else if(m.type==='shot' && r.active) {
@@ -769,9 +892,10 @@
     e.obj.position.copy(e.pos); e.obj.rotation.y=m.yaw; e.obj.scale.y=m.low?0.68:1;
     animate(e.obj,Math.hypot(e.pos.x-oldX,e.pos.z-oldZ)/Math.max(dt,0.001),dt);
   }
-  $('openDuel').onclick=()=>{coopLobby=false;lobby()};
+  $('openDuel').onclick=()=>{coopLobby=false;campaignLobby=false;lobby()};
   $('backK').onclick=()=>show('modes');
-  $('openCoop').onclick=()=>{coopLobby=true;lobby()};
+  $('openCoop').onclick=()=>{coopLobby=true;campaignLobby=false;lobby()};
+  $('openCampaignCoop').onclick=()=>{if(globalThis.WARLIKE_CAMPAIGN_WS){coopLobby=true;campaignLobby=true;lobby()}};
   $('createDuel').onclick=()=>connectRoom(true);
   $('joinDuel').onclick=()=>connectRoom(false);
   $('readyDuel').onclick=()=>{
@@ -809,7 +933,7 @@
     $('tlD').style.display=m==='duel'?'':'none';
     $('tr').style.display=duel?'none':'';
     $('touch').classList.toggle('duelling',duel);
-    $('restart').style.display=duel&&m!=='komgo'?'none':'';
+    $('restart').style.display=duel&&m!=='komgo'&&m!=='campaign'?'none':'';
     $('tlS').style.display = f || duel ? 'none' : ''; $('tlF').style.display = f ? '' : 'none';
     $('sectors').style.display = f ? 'flex' : 'none'; $('squad').style.display = f ? '' : 'none';
     $('bestLine').style.display = f ? 'none' : ''; sectorRoot.visible = f; $('tOrders').style.display = f ? 'flex' : 'none';
@@ -1124,7 +1248,7 @@
       const id=h.target?.id??-1;
       if(id>=0){$('hit').className='';$('hit').style.opacity=1;setTimeout(()=>$('hit').style.opacity=0,120)}
       if(room?.ws.readyState===1){sendPosition(true);room.ws.send(JSON.stringify({type:'shot',id}))}
-      else if(MODE==='komgo')mission.shoot(0,id);
+      else if((MODE==='komgo'||MODE==='campaign'))mission.shoot(0,id);
     } else if (MODE==='duel') {
       sound('shot',w);
       if(room?.ws.readyState===1){
@@ -1296,7 +1420,7 @@
   window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; firing = false; });
   function pause() {
     if (!G.running) return;
-    document.querySelector('[data-s="pause"] h2').textContent=MODE==='coop'?'KOMGO · La mission continue':MODE==='duel'?'Duel en cours · La partie continue':'Pause';
+    document.querySelector('[data-s="pause"] h2').textContent=(MODE==='coop'||networkCampaign())?'KOMGO · La mission continue':MODE==='duel'?'Duel en cours · La partie continue':'Pause';
     G.running = false; firing = false; ads = false; stickV.x = stickV.z = 0; menuRoot = 'pause'; show('pause');
     if (document.pointerLockElement && document.exitPointerLock) try { document.exitPointerLock(); } catch (e) { }
   }
@@ -1320,11 +1444,11 @@
     audioInit();   // the first click also starts the music
     const b = e.target.closest('button'); if (!b) return; sound('click');
     if (b.dataset.go) show(b.dataset.go === 'back' ? menuRoot : b.dataset.go);
-    else if (b.dataset.mode) go(b.dataset.mode);
+    else if (b.dataset.mode) {campaignResume=b.id==='resumeCampaign';go(b.dataset.mode);}
     else if (b.dataset.diff) { OPT.diff = +b.dataset.diff; applyOpts(true); }
     else if (b.dataset.q) { OPT.quality = b.dataset.q; applyOpts(true); }
     else if (b.id === 'resume') go(null);
-    else if (b.id === 'restart' || b.id === 'again') { if(MODE==='duel'||MODE==='coop'){toMain();lobby()}else go(MODE); }
+    else if (b.id === 'restart' || b.id === 'again') { if(MODE==='duel'||MODE==='coop'||networkCampaign()){toMain();lobby()}else {campaignResume=MODE==='campaign';go(MODE);} }
     else if (b.id === 'quit' || b.id === 'toMain') toMain();
   });
   $('oSens').addEventListener('input', e => { OPT.sens = e.target.value / 100; applyOpts(true); });
@@ -1495,7 +1619,7 @@
   }
 
   function update(dt) {
-    if(mission&&!mission.stage){missionTick(dt);return}
+    if(mission&&!onCampaign()&&!mission.stage){missionTick(dt);return}
     // player
     let speed = 0;
     if (G.down <= 0) {
@@ -1508,8 +1632,10 @@
         if (mag > 0.12) {
           speed = (crouch ? 2.2 : ads ? 2.6 : run ? 7.2 : 4.4) * Math.min(1, mag);
           player.pos.addScaledVector(fwd, mz / Math.max(1, mag) * speed * dt).addScaledVector(right, mx / Math.max(1, mag) * speed * dt);
-          collide(player.pos, 0.38, null, mission?59:MODE==='duel'?48:HALF);
-          if(mission){
+          collide(player.pos, 0.38, null, onCampaign()?KomgoCampaign.limit:mission?59:MODE==='duel'?48:HALF);
+          if(onCampaign()&&KomgoCampaign.chapters[mission.chapter].biome==='river'){
+            const a=player.pos;if(Math.abs(a.z)<5.4&&Math.abs(a.x)>4){a.z=Math.sign(a.z||-1)*5.4}
+          }else if(mission&&!onCampaign()){
             const a=player.pos;
             a.x=clampN(a.x,24);
             if(Math.abs(a.z+7)<5.4&&Math.abs(a.x)>3.65){
@@ -1598,11 +1724,11 @@
     const fv = aim ? cw().zoom : baseFov; if (Math.abs(fv - fovNow) > 0.05) { fovNow += (fv - fovNow) * 0.3; camera.fov = fovNow; camera.updateProjectionMatrix(); }
     player.obj.visible = scope ? false : !veh || !!veh.D.seat; $('scope').style.display = scope ? 'block' : 'none'; $('cross').style.display = scope ? 'none' : 'block';
     camera.lookAt(tmp.copy(camera.position).add(camDir));
-    if(mission?.stage===4&&mission.progress>3){
+    if(mission&&!onCampaign()&&mission.stage===4&&mission.progress>3){
       const o=island.truck.position;
       player.obj.visible=false;if(partner)partner.obj.visible=false;
       camera.position.set(6,4,45);camera.lookAt(o);$('cross').style.display='none';
-    }else if(mission&&!mission.stage){
+    }else if(mission&&!onCampaign()&&!mission.stage){
       const o=island.heli.position;
       camera.position.set(o.x+9,o.y+5,o.z-12);camera.lookAt(o);
       player.obj.visible=false;$('cross').style.display='none';
@@ -1622,7 +1748,7 @@
       else { radar.beginPath(); radar.arc(60 + rx * k, 60 + ry * k, r, 0, 7); radar.fill(); }
     };
     if(mission){
-      dot(...Komgo.points[mission.stage],'#ffca42',4,true);
+      dot(...(onCampaign()?KomgoCampaign.chapters[mission.chapter].route[mission.stage]:Komgo.points[mission.stage]),'#ffca42',4,true);
       if(partner)dot(partner.pos.x,partner.pos.z,'#60edec',5);
     }
     if (MODE === 'front') { const o = SECT[Math.min(4, front.a)]; dot(o.x, o.z, '#e3b23c', 5, true); }
