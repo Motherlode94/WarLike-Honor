@@ -1315,7 +1315,32 @@
     for (const id of ['tAim', 'tCrouch', 'tJump', 'tWeap']) $(id).style.display = veh ? 'none' : 'block';
     $('tNade').textContent = veh ? (veh.D.kind === 'plane' ? 'BOMBE' : veh.D.kind === 'heli' ? 'ROQ.' : veh.D.kind === 'tank' ? 'OBUS' : '—') : 'GREN.';
   }
+// Mesurer le temps réel, indépendamment du pas de simulation.
+let frameStart = 0, sampleTime = 0, sampleCount = 0, fastSamples = 0;
+function tuneResolution(now) {
+  const ms = now - frameStart;
+  frameStart = now;
+  if (ms <= 0 || ms > 1000 || document.hidden) {
+    sampleCount = sampleTime = fastSamples = 0;
+    return;
+  }
+  sampleTime += ms;
+  sampleCount++;
+  if (sampleTime < 900 || sampleCount < 3) return;
+  const fps = 1000 * sampleCount / sampleTime;
+  sampleTime = sampleCount = 0;
+  fastSamples = fps > 55 ? fastSamples + 1 : 0;
+  const current = renderer.getPixelRatio();
+  let next = current;
+  if (fps < 38) next = Math.max(0.75, current - (fps < 23 ? 0.5 : 0.25));
+  else if (fastSamples >= 10) next = Math.min((OPT.quality === 'high' ? Math.min(window.devicePixelRatio || 1, 2) : 1), current + 0.25);
+  if (next !== current) {
+    fastSamples = 0;
+    renderer.setPixelRatio(next);
+  }
+}
   function frame(now) {
+    tuneResolution(now);
     const dt = Math.min(0.05, (now - last) / 1000); last = now; fit();
     if (G.running) { update(dt); radarT += dt; if (radarT > 0.08) { radarT = 0; drawRadar(); vehHud(); loopsUpdate(); if (MODE === 'front') squadHud(); } }
     else if (eng && radarT !== -1) { radarT = -1; loopsUpdate(); }
