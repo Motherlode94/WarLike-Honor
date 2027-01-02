@@ -533,7 +533,7 @@
     if (old) { clearInterval(old.keep); old.ws.close(); }
   }
   // Dedicated scene, cached between attempts. Restore the original world on exit.
-  let island, partner, side, coopLobby=false, campaignLobby=false, campaignIsland=null, campaignRevision=-1, campaignKey='', campaignResume=false;
+  let island, partner, side, coopLobby=false, campaignLobby=false, campaignIsland=null, campaignRevision=-1, campaignKey='', campaignResume=false, campaignLastVehicle=-1;
   const onCampaign=()=>MODE==='campaign'||MODE==='campaign-coop';
   const networkCampaign=()=>MODE==='campaign-coop';
   const onMission=()=>MODE==='komgo'||MODE==='coop'||onCampaign();
@@ -607,11 +607,20 @@
     // Shared model meshes/materials are preserved; dispose only this level's new assets.
     return {root,chapter,boxes,ring,beacon,civilians,escorted,dispose:()=>{cube.dispose();owned.forEach(g=>g.dispose());mats.forEach(m=>m.dispose());ring.geometry.dispose();ring.material.dispose();beacon.geometry.dispose();civilianMats.forEach(m=>m.dispose());}};
   }
+  function campaignVehicle(){return onCampaign()&&mission?.vehicles?.[mission.players[side]?.vehicle]||null}
+  function campaignNearVehicle(){
+    if(!onCampaign()||!mission||campaignVehicle()||G.down>0)return null;
+    return (mission.vehicles||[]).filter(v=>v.driver<0&&Math.hypot(v.x-player.pos.x,v.z-player.pos.z)<8).sort((a,b)=>Math.hypot(a.x-player.pos.x,a.z-player.pos.z)-Math.hypot(b.x-player.pos.x,b.z-player.pos.z))[0]||null;
+  }
+  function campaignVehicleName(v){return v.kind==='tank'?'Blindé':'4×4'}
   function syncCampaignVisuals(force=false){
     const changed=!campaignIsland||campaignIsland.chapter!==mission.chapter;
     if(changed){
       if(campaignIsland){campaignIsland.dispose();removeCampaignMap()}
       campaignIsland=buildCampaignMap(mission.chapter);
+      campaignIsland.vehicles=(mission.vehicles||[]).map(v=>{
+        const obj=make(v.kind==='tank'?'vehicle_battle_tank':'vehicle_tactical_4x4');obj.position.set(v.x,0,v.z);campaignIsland.root.add(obj);return obj
+      });
       obstacles.splice(0,obstacles.length,...campaignIsland.boxes);
       scene.background.set(0xb4ccc4);scene.fog=new THREE.Fog(0xb4ccc4,65,215);
       const p=mission.players[side];player.pos.set(p.x,0,p.z);player.yaw=p.yaw;player.obj.position.copy(player.pos);
@@ -620,6 +629,9 @@
       for(const u of units)scene.remove(u.obj);units=[];partner=null;
       for(const g of mission.guards){const u=newUnit('rifle',1,g.x,g.z);u.pos.set(g.x,0,g.z)}
       if(room){const mate=mission.players[1-side];partner=newUnit('ally',0,mate.x,mate.z)}
+      campaignIsland.allies=(mission.squad||[]).map(a=>{
+        const u=newUnit('ally',0,a.x,a.z);u.pos.set(a.x,0,a.z);u.obj.position.copy(u.pos);u.obj.rotation.y=a.yaw;return u
+      });
       campaignRevision=mission.revision;
     }
     const key=mission.chapter+':'+mission.stage;
@@ -628,7 +640,7 @@
   function enterCampaign(){
     island={base:obstacles.slice(),hidden:world.filter(o=>o.visible)};
     for(const o of island.hidden)o.visible=false;
-    side=room?.side||0;campaignRevision=-1;campaignKey='';
+    side=room?.side||0;campaignRevision=-1;campaignKey='';campaignLastVehicle=-1;
     mission=new KomgoCampaign(room?2:1,campaignResume?savedCampaign():null);campaignResume=false;
     G.nades=0;cw().res=Infinity;
     syncCampaignVisuals(true);missionTick(0);
@@ -637,22 +649,37 @@
     if(MODE==='campaign'){
       if(!mission.move(0,{...player.pos,yaw:player.yaw,low:crouch,jump:jumpY},dt)){const p=mission.players[side];player.pos.x=p.x;player.pos.z=p.z;}
       mission.tick(dt);
-    }else {const p=mission.players[side];if(Math.hypot(player.pos.x-p.x,player.pos.z-p.z)>3){player.pos.x=p.x;player.pos.z=p.z}sendPosition()}
+    }else {const p=mission.players[side];if(p.vehicle!==campaignLastVehicle||Math.hypot(player.pos.x-p.x,player.pos.z-p.z)>3){player.pos.x=p.x;player.pos.z=p.z;campaignLastVehicle=p.vehicle}sendPosition()}
     syncCampaignVisuals();
     const p=mission.players[side],mate=mission.players[1-side],map=campaignIsland,t=KomgoCampaign.chapters[mission.chapter].route[mission.stage];
     map.ring.position.set(t[0],.17,t[1]);map.beacon.position.set(t[0],3.8+Math.sin(mission.time*3)*.25,t[1]);
     if(p.hp<G.hp)$('hurt').style.opacity=.65;
     $('hurt').style.opacity=Math.max(0,+$('hurt').style.opacity-dt);G.hp=p.hp;G.down=p.hp?0:1;player.obj.rotation.x=p.hp?0:-1.45;
-    if(partner&&mate){partner.pos.lerp(tmp.set(mate.x,mate.jump||0,mate.z),Math.min(1,dt*17));partner.obj.position.copy(partner.pos);partner.obj.rotation.y=mate.yaw;partner.obj.rotation.x=mate.hp?0:-1.45;animate(partner.obj,4,dt)}
+    if(partner&&mate){
+      const ox=partner.pos.x,oz=partner.pos.z;partner.pos.lerp(tmp.set(mate.x,mate.jump||0,mate.z),Math.min(1,dt*17));
+      partner.obj.position.copy(partner.pos);partner.obj.rotation.y=mate.yaw;partner.obj.rotation.x=mate.hp?0:-1.45;partner.obj.visible=!(mate.vehicle>=0);
+      animate(partner.obj,Math.hypot(partner.pos.x-ox,partner.pos.z-oz)/Math.max(dt,.001),dt);
+    }
+    (mission.vehicles||[]).forEach((v,i)=>{const o=map.vehicles[i];if(!o)return;o.position.set(v.x,0,v.z);o.rotation.y=v.yaw});
+    (mission.squad||[]).forEach((a,i)=>{
+      const u=map.allies[i];if(!u)return;
+      u.alive=!!a.hp;u.aboard=!!a.aboard;u.hp=a.hp;u.obj.visible=!a.aboard;
+      u.pos.set(a.x,0,a.z);u.obj.position.copy(u.pos);u.obj.rotation.x=a.hp?0:-1.45;u.obj.rotation.y=a.yaw;
+      animate(u.obj,a.hp?a.moving||0:0,dt);
+      const g=mission.guards[a.aim];
+      if(g&&a.shot>=0&&u.lastFire!==a.shot){u.lastFire=a.shot;tracer(u.pos.clone().setY(1.35),new THREE.Vector3(g.x,1,g.z),false)}
+    });
     mission.guards.forEach((g,i)=>{const u=units[i];if(!u)return;u.obj.visible=u.alive=g.hp>0;if(!g.hp)return;
-      const t=mission.players[g.aim]||p;u.pos.set(g.x,0,g.z);u.obj.position.copy(u.pos);u.obj.rotation.y=Math.atan2(t.x-g.x,t.z-g.z);animate(u.obj,1,dt);
-      if(g.aim>=0&&u.lastFire!==g.fire){u.lastFire=g.fire;tracer(u.pos.clone().setY(1.35),new THREE.Vector3(t.x,1,t.z),true);if(u.pos.distanceTo(player.pos)<55)sound('eshot')}
+      const target=mission.players[g.aim]||mission.squad?.[g.aimSquad];u.pos.set(g.x,0,g.z);u.obj.position.copy(u.pos);
+      u.obj.rotation.y=g.yaw??(target?Math.atan2(target.x-g.x,target.z-g.z):u.obj.rotation.y);
+      animate(u.obj,g.moving||0,dt);
+      if(target&&g.shot>=0&&u.lastFire!==g.shot){u.lastFire=g.shot;tracer(u.pos.clone().setY(1.35),new THREE.Vector3(target.x,1,target.z),true);if(u.pos.distanceTo(player.pos)<55)sound('eshot')}
     });
     mission.civilians.forEach((c,i)=>{const o=map.civilians[i];if(!o)return;o.visible=!c.hiding;const dx=c.x-o.position.x,dz=c.z-o.position.z;o.position.set(c.x,0,c.z);if(Math.hypot(dx,dz)>.02)o.rotation.y=Math.atan2(dx,dz);animate(o,c.fleeing&&!c.hiding?4.8:0,dt)});
     map.escorted.forEach((o,i)=>{o.visible=!!mission.escort;if(mission.escort){const x=mission.escort.x+(i-1)*1.25,z=mission.escort.z;const dx=x-o.position.x,dz=z-o.position.z;o.position.set(x,0,z);if(Math.hypot(dx,dz)>.02)o.rotation.y=Math.atan2(dx,dz);animate(o,Math.hypot(dx,dz)>.02?3:0,dt)}});
     const left=mission.guards.filter(g=>g.hp).length,d=Math.round(Math.hypot(player.pos.x-t[0],player.pos.z-t[1]));
     $('kOrder').textContent=!p.hp?'À terre · Attends ton allié':mate&&!mate.hp?'Rejoins ton allié pour le relever':mission.order;
-    $('kDetail').textContent=KomgoCampaign.chapters[mission.chapter].name+' · '+(mission.stage+1)+'/9 · '+d+' m'+(left?' · '+left+' adversaires':'')+(mission.task==='defend'?' · Vague '+mission.wave+'/'+mission.totalWaves:'')+(mission.escort?' · Escorte '+mission.progress+' %':'')+' · Civils protégés : '+mission.saved;
+    $('kDetail').textContent=KomgoCampaign.chapters[mission.chapter].name+' · '+(mission.stage+1)+'/9 · '+d+' m'+(left?' · '+left+' adversaires':'')+(mission.task==='defend'?' · Vague '+mission.wave+'/'+mission.totalWaves:'')+(mission.escort?' · Escorte '+mission.progress+' %':'')+' · Civils protégés : '+mission.saved+' · Équipiers '+(mission.squad||[]).filter(a=>a.hp).length+'/4';
     hud();
     if(mission.result){const won=mission.result==='won';if(won&&MODE==='campaign')try{localStorage.removeItem(checkpointKey);refreshCampaignMenu()}catch{}leaveRoom();endGame(won?'KOMGO · CAMPAGNE TERMINÉE':'KOMGO · REPRENDRE LE CHECKPOINT',won?'5 chapitres terminés · '+mission.saved+' civils évacués.':'L’équipe est à terre. Le dernier objectif est sauvegardé en solo.')}
   }
@@ -932,7 +959,7 @@
     $('tlK').style.display=onMission()?'':'none';
     $('tlD').style.display=m==='duel'?'':'none';
     $('tr').style.display=duel?'none':'';
-    $('touch').classList.toggle('duelling',duel);
+    $('touch').classList.toggle('duelling',duel);$('touch').classList.toggle('campaign-driving',onCampaign());
     $('restart').style.display=duel&&m!=='komgo'&&m!=='campaign'?'none':'';
     $('tlS').style.display = f || duel ? 'none' : ''; $('tlF').style.display = f ? '' : 'none';
     $('sectors').style.display = f ? 'flex' : 'none'; $('squad').style.display = f ? '' : 'none';
@@ -1235,6 +1262,7 @@
     else if (h.barrel && h.barrel.hp > 0) { h.barrel.hp -= dmg; if (h.barrel.hp <= 0) popBarrel(h.barrel); }
   }
   function shoot() {
+    if(campaignVehicle())return; // combat on foot; campaign vehicles are transport
     if (veh) return vehFire();
     const w = cw(); if (G.reload > 0) return;
     if (w.ammo <= 0) { startReload(); return; }
@@ -1313,8 +1341,13 @@
     blast(p, 8); sound('boom'); hurtPlayer(35, true); banner(v.D.name.toUpperCase() + ' DÉTRUIT');
   }
   function useKey() {
-    if(MODE==="duel"||onMission())return;   // E: get in the nearest machine, or get out
     if (!G.running || G.down > 0) return;
+    if(onCampaign()){
+      if(room?.ws.readyState===1){sendPosition(true);room.ws.send(JSON.stringify({type:'vehicle'}))}
+      else if(MODE==='campaign'&&mission.toggleVehicle(side)){const p=mission.players[side];player.pos.set(p.x,0,p.z);jumpY=jumpV=0}
+      return
+    }
+    if(MODE==="duel"||onMission())return;
     if (!veh) { const v = nearVeh(); if (v) enterVeh(v); return; }
     if (veh.obj.position.y > H(veh.obj.position.x, veh.obj.position.z) + 0.3) return banner('POSEZ-VOUS POUR SORTIR');
     if (Math.abs(veh.speed) > 4) return banner('RALENTISSEZ POUR SORTIR');
@@ -1630,7 +1663,8 @@
       else {
         const run = (keys.ShiftLeft || keys.ShiftRight || stickV.z > 0.92) && mz > 0 && !firing && !ads && !crouch, mag = Math.hypot(mx, mz);
         if (mag > 0.12) {
-          speed = (crouch ? 2.2 : ads ? 2.6 : run ? 7.2 : 4.4) * Math.min(1, mag);
+          const cv=campaignVehicle(), travel=cv?(cv.kind==='tank'?12:18):null;
+          speed = (travel??(crouch ? 2.2 : ads ? 2.6 : run ? 7.2 : 4.4)) * Math.min(1, mag);
           player.pos.addScaledVector(fwd, mz / Math.max(1, mag) * speed * dt).addScaledVector(right, mx / Math.max(1, mag) * speed * dt);
           collide(player.pos, 0.38, null, onCampaign()?KomgoCampaign.limit:mission?59:MODE==='duel'?48:HALF);
           if(onCampaign()&&KomgoCampaign.chapters[mission.chapter].biome==='river'){
@@ -1644,6 +1678,7 @@
             }
           }
         }
+        if(campaignVehicle()){jumpY=jumpV=0}
         if (jumpY > 0 || jumpV > 0) { jumpV -= 18 * dt; jumpY += jumpV * dt; if (jumpY <= 0) { jumpY = jumpV = 0; sound('step'); } }
         player.pos.y = H(player.pos.x, player.pos.z) + jumpY;
       }
@@ -1653,7 +1688,7 @@
     }
     P.h = crouch && !veh ? 0.55 : 1.3;   // how high enemies have to see to hit: crouching hides behind low cover
     player.obj.scale.y += ((crouch && !veh ? 0.68 : 1) - player.obj.scale.y) * Math.min(1, dt * 12);
-    if (!veh) { const st = Math.floor(player.obj.phase / Math.PI); if (speed > 0.5 && st !== stepN && jumpY === 0) sound('step'); stepN = st; }
+    if (!veh&&!campaignVehicle()) { const st = Math.floor(player.obj.phase / Math.PI); if (speed > 0.5 && st !== stepN && jumpY === 0) sound('step'); stepN = st; }
     playerSpeed = speed;
     if (veh && veh.D.seat) {   // the player stands in the roof turret (4x4) or the commander's hatch (tank) and turns with the aim
       const s = veh.D.seat, c = Math.cos(veh.yaw), sn = Math.sin(veh.yaw);
@@ -1713,16 +1748,16 @@
     const cp = Math.cos(player.pitch), sp = Math.sin(player.pitch);
     camDir.set(Math.sin(player.yaw) * cp, -sp, Math.cos(player.yaw) * cp);
     right.set(-Math.cos(player.yaw), 0, Math.sin(player.yaw));
-    const aim = ads && !veh, scope = aim && cw().id === 'sniper';
-    tgt.copy(player.pos); tgt.y += veh ? veh.D.cam[0] : crouch ? 1.18 : 1.62; tgt.addScaledVector(right, veh || scope ? 0 : aim ? 0.42 : 0.62);
-    let want = veh ? camDist : scope ? 0.05 : aim ? 1.7 : 3.3;
+    const cv=campaignVehicle(),aim = ads && !veh&&!cv, scope = aim && cw().id === 'sniper';
+    tgt.copy(player.pos); tgt.y += veh ? veh.D.cam[0] : cv?3.2:crouch ? 1.18 : 1.62; tgt.addScaledVector(right, veh || cv || scope ? 0 : aim ? 0.42 : 0.62);
+    let want = veh ? camDist : cv?7.5:scope ? 0.05 : aim ? 1.7 : 3.3;
     _o.copy(tgt); _d.copy(camDir).negate();   // a wall behind the shoulder pulls the camera in
     if (!veh) for (const o of obstacles) { const t = rayBox(_o, _d, o.min, o.max); if (t < want + 0.3) want = Math.max(0.35, t - 0.3); }
     camNow = scope ? want : camNow + (want - camNow) * 0.35;
     camera.position.copy(tgt).addScaledVector(camDir, -camNow);
     camera.position.y = Math.max(camera.position.y, H(camera.position.x, camera.position.z) + 0.3);
     const fv = aim ? cw().zoom : baseFov; if (Math.abs(fv - fovNow) > 0.05) { fovNow += (fv - fovNow) * 0.3; camera.fov = fovNow; camera.updateProjectionMatrix(); }
-    player.obj.visible = scope ? false : !veh || !!veh.D.seat; $('scope').style.display = scope ? 'block' : 'none'; $('cross').style.display = scope ? 'none' : 'block';
+    player.obj.visible = cv||scope ? false : !veh || !!veh.D.seat; $('scope').style.display = scope ? 'block' : 'none'; $('cross').style.display = scope ? 'none' : 'block';
     camera.lookAt(tmp.copy(camera.position).add(camDir));
     if(mission&&!onCampaign()&&mission.stage===4&&mission.progress>3){
       const o=island.truck.position;
@@ -1750,12 +1785,21 @@
     if(mission){
       dot(...(onCampaign()?KomgoCampaign.chapters[mission.chapter].route[mission.stage]:Komgo.points[mission.stage]),'#ffca42',4,true);
       if(partner)dot(partner.pos.x,partner.pos.z,'#60edec',5);
+      if(onCampaign())for(const v of mission.vehicles||[])if(v.driver<0)dot(v.x,v.z,'#60edec',3,true);
     }
     if (MODE === 'front') { const o = SECT[Math.min(4, front.a)]; dot(o.x, o.z, '#e3b23c', 5, true); }
     for (const e of units) if (e.alive && !e.aboard && !e.crewOf) dot(e.pos.x, e.pos.z, e.team === 0 ? (e.squad ? '#e3b23c' : '#a9bb7a') : e.kind === 'heavy' ? '#ff8a30' : '#c23b2e', e.T.veh ? 4 : e.kind === 'heavy' ? 4 : e.team === 0 ? 2.5 : 3, !!e.T.veh);
   }
 
   function vehHud() {   // boarding prompt, speed and altitude, touch buttons that only apply to machines
+    if(onCampaign()){
+      const cv=campaignVehicle(),near=campaignNearVehicle();
+      $('prompt').textContent=!touchMode?(cv?'E — descendre • combat à pied':near?'E — monter : '+campaignVehicleName(near):''):'';
+      $('vinfo').textContent=cv?campaignVehicleName(cv)+' · Transport · '+Math.round(playerSpeed*3.6)+' km/h':'';
+      $('tUse').style.display=cv||near?'block':'none';$('tUse').textContent=cv?'SORTIR':'MONTER';
+      for(const id of ['tAim','tCrouch','tJump','tWeap','tUp','tDn'])$(id).style.display=cv||['tUp','tDn'].includes(id)?'none':'block';
+      return
+    }
     const near = mission || MODE==='duel' || veh || G.down > 0 ? null : nearVeh();
     $('prompt').textContent = near && !touchMode ? 'E — monter : ' + near.D.name : '';
     $('vinfo').textContent = veh ? 'Blindage ' + Math.max(0, Math.round(veh.hp / veh.D.hp * 100)) + ' % · ' + Math.round(Math.abs(veh.speed) * 3.6) + ' km/h' + (veh.D.kind === 'heli' || veh.D.kind === 'plane' ? ' · alt. ' + Math.round(veh.obj.position.y - H(veh.obj.position.x, veh.obj.position.z)) + ' m' : '') : '';

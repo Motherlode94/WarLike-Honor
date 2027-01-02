@@ -19,7 +19,7 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
 #joinCode{display:block;color:var(--bone);font:20px monospace;padding:10px;background:#141912;border:1px solid #989e79;width:100%;max-width:290px;text-transform:uppercase;user-select:text}
 #duelStatus{color:var(--amber);font-size:16px;margin:6px 0}
 #menu [hidden]{display:none!important}
-#touch.duelling :is(#tUse,#tWeap,#tNade){display:none!important}
+#touch.duelling :is(#tWeap,#tNade),#touch.duelling:not(.campaign-driving) #tUse{display:none!important}
 </style></head>
 <body>
 <canvas id="view"></canvas>
@@ -255,14 +255,14 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
     </div>
 
     <div id="rot">Tournez le téléphone : le jeu est prévu pour le mode paysage.</div>
-    <div id="foot"><span id="err"></span>Warlike Honor · prototype 0.7</div>
+    <div id="foot"><span id="err"></span>Warlike Honor · prototype 0.8</div>
   </div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="komgo.js?v=1"></script>
-<script src="campaign.js"></script>
-<script src="campaign-client.js"></script>
-<script src="game.js?v=komgo2"></script>
+<script src="campaign.js?v=0.8"></script>
+<script src="campaign-client.js?v=0.8"></script>
+<script src="game.js?v=0.8"></script>
 </body>
 </html>
