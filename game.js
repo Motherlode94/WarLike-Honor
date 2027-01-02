@@ -525,17 +525,24 @@
 
   function banner(t, quiet) { if (!quiet) say(t); const b = $('banner'); b.textContent = t; b.style.opacity = 1; clearTimeout(banner.t); banner.t = setTimeout(() => b.style.opacity = 0, 2200); }
   // Salon privé : une seule connexion par navigateur, aucun identifiant persistant.
-  let room = null;
+  let room = null, lobbyMode = 'duel';
+  const onlineMode = () => MODE === 'duel' || MODE === 'multi';
+  const multiEndpoint = () => /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
+    ? 'ws://' + location.host + '/multi/' : 'wss://warlike-honor-multi.warlikeofficiel.workers.dev/';
   function leaveRoom() {
     const old = room; room = null;
     if (old) { clearInterval(old.keep); old.ws.close(); }
   }
-  function lobby(message = '') {
+  function lobby(message = '', mode = lobbyMode) {
+    lobbyMode = mode;
     leaveRoom();
     $('duelStatus').textContent = message;
     $('roomCode').textContent = '';
     $('duelEntry').hidden = false;
-    $('readyDuel').hidden = true;
+    $('readyDuel').hidden = true; $('readyDuel').textContent='JE SUIS PRÊT';
+    $('launchMulti').hidden = true; $('multiRoster').hidden = true;
+    $('duelHeading').textContent=mode==='multi'?'ESCARMOUCHE EN LIGNE · 2 À 10':'DUEL EN LIGNE · 1 CONTRE 1';
+    $('duelDescription').textContent=mode==='multi'?'Deux équipes, jusqu’à cinq joueurs chacune. Tous prêts, puis lancement par l’hôte. Éliminez l’autre équipe.':'Fusil d’assaut · Trois impacts pour gagner. Le point rouge sur le radar indique ton adversaire.';
     show('duel');
   }
   function connectRoom(create) {
@@ -545,19 +552,21 @@
     leaveRoom();
     $('duelEntry').hidden = true;
     $('duelStatus').textContent = 'Connexion…';
-    const ws = new WebSocket('wss://warlike-honor-duel.warlikeofficiel.workers.dev/' + code + (create ? '?create' : ''));
-    const r = room = {ws, code, last:0, incoming:null, active:false};
+    const mode=lobbyMode, endpoint=mode==='multi'?multiEndpoint():'wss://warlike-honor-duel.warlikeofficiel.workers.dev/';
+    const ws = new WebSocket(endpoint + code + (create ? '?create' : ''));
+    const r = room = {ws, code, mode, last:0, incoming:null, active:false, peers:new Map(), roster:[]};
     r.keep = setInterval(()=>{ if(ws.readyState===1) ws.send('{"type":"ping"}'); },8000);
-    setTimeout(()=>{if(room===r && r.side===undefined) lobby('Connexion impossible. Réessaie.');},12000);
+    setTimeout(()=>{if(room===r && r.side===undefined && r.id===undefined) lobby('Connexion impossible. Réessaie.');},12000);
     function finish(title,msg) {
       if(room!==r)return;
       if (!r.active) { lobby(msg); return; }
       leaveRoom(); endGame(title,msg);
     }
-    ws.onclose = ()=>finish('DUEL INTERROMPU','Connexion fermée. Crée ou rejoins un autre salon.');
+    ws.onclose = ()=>finish('PARTIE INTERROMPUE','Connexion fermée. Crée ou rejoins un autre salon.');
     ws.onmessage = event=>{
       if(room!==r)return;
-      const m = JSON.parse(event.data);
+      let m;try{m=JSON.parse(event.data)}catch{return;}
+      if(r.mode==='multi')return multiMessage(r,m,finish);
       if (m.type==='error') return lobby(m.message);
       if (m.type==='seat') {
         r.side=m.side;
@@ -593,6 +602,84 @@
       }
     };
   }
+  function updateMultiLobby(r,m) {
+    r.roster=m.players; const me=m.players.find(p=>p.id===r.id);
+    $('roomCode').textContent=r.code;
+    $('duelStatus').textContent=m.players.length+' / 10 joueurs · '+(m.host===r.id?'Vous êtes l’hôte':'En attente de l’hôte');
+    $('multiRoster').hidden=false;
+    $('multiRoster').replaceChildren(...m.players.map(p=>{
+      const li=document.createElement('li');
+      li.textContent='Équipe '+(p.team===0?'A':'B')+' · Joueur '+(p.id+1)+(p.id===r.id?' (vous)':'')+(p.id===m.host?' · Hôte':'')+' · '+(p.ready?'Prêt':'En attente');
+      li.className=p.team===0?'teamA':'teamB';return li;
+    }));
+    $('readyDuel').hidden=!me; $('readyDuel').textContent=me?.ready?'ANNULER PRÊT':'JE SUIS PRÊT';r.ready=!!me?.ready;
+    $('launchMulti').hidden=m.host!==r.id;
+    $('launchMulti').disabled=m.players.length<2||!m.players.every(p=>p.ready);
+  }
+  function applyMultiRoster(r,players,initial=false) {
+    r.roster=players;const self=players.find(p=>p.id===r.id);if(!self)return;
+    for(const p of players){
+      if(p.id===r.id){
+        G.hp=p.hp;if(!p.hp){G.down=Infinity;P.alive=false;firing=false;}
+        continue;
+      }
+      let e=r.peers.get(p.id);
+      if(!e){
+        e=newUnit(p.team===self.team?'ally':'rifle',p.team===self.team?0:1,p.x,p.z);
+        e.netId=p.id;setGun(e.obj,'weapon_assault_rifle');
+        const mark=new THREE.Mesh(new THREE.OctahedronGeometry(.15),new THREE.MeshBasicMaterial({color:e.team===0?0x87c9ff:0xf06457}));
+        mark.position.y=2.1;e.obj.add(mark);r.peers.set(p.id,e);
+        e.pos.set(p.x,H(p.x,p.z)+p.jump,p.z);e.obj.position.copy(e.pos);
+      }
+      e.remote=p;e.hp=p.hp;e.alive=!!p.hp&&p.connected;e.obj.visible=e.alive;
+      if(initial)e.obj.rotation.y=p.yaw;
+    }
+    hud();
+  }
+  function multiMessage(r,m,finish){
+    if(m.type==='error')return lobby(m.message,'multi');
+    if(m.type==='seat'){r.id=m.id;$('roomCode').textContent=r.code;return;}
+    if(m.type==='lobby'){updateMultiLobby(r,m);return;}
+    if(m.type==='start'){
+      r.roster=m.players;r.self=m.players.find(p=>p.id===r.id);if(!r.self)return;
+      r.active=true;r.remaining=m.duration;go('multi');return;
+    }
+    if(m.type==='end'){
+      const win=m.winner===null?'ÉGALITÉ':m.winner===r.self?.team?'VICTOIRE':'DÉFAITE';
+      return finish(win,m.reason+' · Salon '+r.code);
+    }
+    if(!r.active)return;
+    if(m.type==='snapshot'){r.remaining=m.remaining??r.remaining;applyMultiRoster(r,m.players);return;}
+    if(m.type==='ammo'){cw().ammo=m.ammo;G.reload=0;hud();return;}
+    if(m.type==='shot'){
+      if(m.id===r.id){
+        cw().ammo=m.ammo;
+        if(m.hit){const h=$('hit');h.className=m.hp?'':'kill';h.style.opacity=1;setTimeout(()=>h.style.opacity=0,170);}
+      }else{
+        const shooter=r.peers.get(m.id),target=m.target===r.id?player:r.peers.get(m.target);
+        if(shooter){
+          const from=shooter.pos.clone();from.y+=1.35;
+          const to=target?target.pos.clone():from.clone().add(new THREE.Vector3(Math.sin(shooter.obj.rotation.y)*18,0,Math.cos(shooter.obj.rotation.y)*18));
+          if(target)to.y+=1.2;tracer(from,to,shooter.team===1);if(from.distanceTo(player.pos)<60)sound('shot',cw());
+        }
+      }
+      if(m.hit&&m.target===r.id){
+        G.hp=m.hp;$('hurt').style.opacity=.85;
+        if(!m.hp){G.down=Infinity;P.alive=false;firing=false;banner('ÉLIMINÉ · EN ATTENTE DE LA FIN',true);}
+      }else if(m.hit){const e=r.peers.get(m.target);if(e){e.hp=m.hp;e.alive=!!m.hp;e.obj.visible=e.alive;}}
+      hud();
+    }
+  }
+  function multiTick(dt){
+    if(G.hp>0)sendPosition();
+    for(const e of room.peers.values()){
+      if(!e.alive||!e.remote)continue;
+      const m=e.remote,a=1-Math.exp(-22*dt),ox=e.pos.x,oz=e.pos.z;
+      e.pos.x+=(m.x-ox)*a;e.pos.z+=(m.z-oz)*a;e.pos.y=H(e.pos.x,e.pos.z)+m.jump;
+      e.obj.position.copy(e.pos);e.obj.rotation.y=m.yaw;e.obj.scale.y=m.low?.68:1;
+      animate(e.obj,Math.hypot(e.pos.x-ox,e.pos.z-oz)/Math.max(dt,.001),dt);
+    }
+  }
   function sendPosition(force=false) {
     if(!room?.active || room.ws.readyState!==1 || room.ws.bufferedAmount>4096)return;
     const now=performance.now();
@@ -610,11 +697,14 @@
     e.obj.position.copy(e.pos); e.obj.rotation.y=m.yaw; e.obj.scale.y=m.low?0.68:1;
     animate(e.obj,Math.hypot(e.pos.x-oldX,e.pos.z-oldZ)/Math.max(dt,0.001),dt);
   }
-  $('openDuel').onclick=()=>lobby();
+  $('openDuel').onclick=()=>lobby('','duel');
+  $('openMulti').onclick=()=>lobby('','multi');
+  $('launchMulti').onclick=()=>{if(room?.mode==='multi'&&room.ws.readyState===1)room.ws.send('{"type":"start"}');};
   $('createDuel').onclick=()=>connectRoom(true);
   $('joinDuel').onclick=()=>connectRoom(false);
   $('readyDuel').onclick=()=>{
     if(!room||room.ws.readyState!==1)return;
+    if(room.mode==='multi'){room.ws.send(JSON.stringify({type:'ready',ready:!room.ready}));return;}
     room.ws.send('{"type":"ready"}'); $('readyDuel').hidden=true;
     $('duelStatus').textContent="Prêt · En attente de l’autre joueur…";
   };
@@ -622,6 +712,12 @@
   window.addEventListener('pagehide',leaveRoom);
   function hud() {
     if (MODE === 'duel' && room?.enemy) $('enemyHP').textContent=room.enemy.hp+' PV';
+    if (MODE==='multi'&&room?.self) {
+      const alive=team=>room.roster.filter(p=>p.team===team&&p.connected&&p.hp>0).length;
+      $('multiScore').textContent=alive(room.self.team)+' / '+alive(1-room.self.team);
+      const sec=Math.ceil((room.remaining||0)/1000);
+      $('multiClock').textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+    }
     $('score').textContent = G.score;
     $('hp').textContent = Math.max(0, Math.ceil(G.hp)); $('hpfill').style.width = Math.max(0, G.hp) + '%';
     $('hpfill').style.background = G.hp < 35 ? 'var(--blood)' : 'var(--olive)';
@@ -630,7 +726,7 @@
     if (MODE === 'surv') {
       $('wave').textContent = G.wave; $('best').textContent = Math.max(best, G.score);
       $('left').textContent = units.filter(e => e.alive).length + queue.length;
-    } else { $('tkA').textContent = tickets[0]; $('tkE').textContent = tickets[1]; }
+    } else if (MODE === 'front') { $('tkA').textContent = tickets[0]; $('tkE').textContent = tickets[1]; }
   }
   function squadHud() {
     $('order').textContent = ORDERS[order];
@@ -643,8 +739,9 @@
   }
   function setMode(m) {
     MODE = m; const f = m === 'front';
-    const duel=m==='duel';
-    $('tlD').style.display=duel?'':'none';
+    const duel=onlineMode();
+    $('tlD').style.display=m==='duel'?'':'none';
+    $('tlM').style.display=m==='multi'?'':'none';
     $('tr').style.display=duel?'none':'';
     $('touch').classList.toggle('duelling',duel);
     $('restart').style.display=duel?'none':'';
@@ -859,6 +956,10 @@
     P.alive = true; player.yaw = 0; player.pitch = 0.05; player.obj.rotation.x = 0;
     setMode(mode);
     clearPickups();
+    if(mode==='multi'){
+      const p=room.self;player.pos.set(p.x,H(p.x,p.z),p.z);player.yaw=p.yaw;player.pitch=.023;
+      G.nades=0;cw().res=Infinity;applyMultiRoster(room,room.roster,true);sendPosition(true);return;
+    }
     if(mode==='duel'){
       const z=room.side?14:-14;
       player.pos.set(0,0,z); player.yaw=room.side?Math.PI:0; player.pitch=0.023;
@@ -931,13 +1032,13 @@
     }
     for (const o of obstacles) { if (veh && o === veh.ob) continue; const t = rayBox(_o, _d, o.min, o.max); if (t > near && t < bestT) { bestT = t; barrel = o.barrel || null; } }
     for (const e of units) {
-      if (!e.alive || e.team !== 1) continue;
+      if (!e.alive || (e.team !== 1 && MODE!=='multi')) continue;
       if (e.aboard || e.crewOf) continue;
       const w = e.T.w, x = e.pos.x, y = e.pos.y, z = e.pos.z;
-      const scaleY = MODE === 'duel' ? e.obj.scale.y : 1;
+      const scaleY = onlineMode() ? e.obj.scale.y : 1;
       const tb = rayBox(_o, _d, [x - w, y, z - w], [x + w, y + (e.T.hh || 1.52) * scaleY, z + w]), th = e.T.veh ? Infinity : rayBox(_o, _d, [x - .15, y + 1.52 * scaleY, z - .15], [x + .15, y + 1.88 * scaleY, z + .15]);
       const t = Math.min(tb, th);
-      if (t > near && t < bestT) { bestT = t; target = e; head = th <= tb; barrel = null; }
+      if (t > near && t < bestT) { bestT = t; target = e.team===1?e:null; head = th <= tb; barrel = null; }
     }
     return { end: _o.clone().addScaledVector(_d, bestT), target, head, barrel };
   }
@@ -954,7 +1055,12 @@
     flash.getWorldPosition(muzzle); tracer(muzzle.clone(), h.end, false);
     flash.visible = true; flash.rotation.z = Math.random() * 3; setTimeout(() => flash.visible = false, 45);
     player.pitch -= w.kick;
-    if (MODE==='duel') {
+    if (MODE==='multi') {
+      sound('shot',w);
+      if(room?.ws.readyState===1 && G.hp>0){
+        sendPosition(true);room.ws.send(JSON.stringify({type:'shot',target:h.target?.netId??null}));
+      }
+    } else if (MODE==='duel') {
       sound('shot',w);
       if(room?.ws.readyState===1){
         sendPosition(true);
@@ -965,7 +1071,7 @@
     hud();
   }
   function setWeapon(i) {
-    if(MODE==="duel" && i!==0)return;
+    if(onlineMode() && i!==0)return;
     wi = (i + WEAP.length) % WEAP.length; G.reload = 0; G.cool = Math.max(G.cool, 0.25);
     setGun(player.obj, cw().model); player.obj.gun.add(flash); flash.position.set(0, 0.04, MODELS[cw().model].box.max.z + 0.05); hud();
   }
@@ -1018,7 +1124,7 @@
     blast(p, 8); sound('boom'); hurtPlayer(35, true); banner(v.D.name.toUpperCase() + ' DÉTRUIT');
   }
   function useKey() {
-    if(MODE==="duel")return;   // E: get in the nearest machine, or get out
+    if(onlineMode())return;   // E: get in the nearest machine, or get out
     if (!G.running || G.down > 0) return;
     if (!veh) { const v = nearVeh(); if (v) enterVeh(v); return; }
     if (veh.obj.position.y > H(veh.obj.position.x, veh.obj.position.z) + 0.3) return banner('POSEZ-VOUS POUR SORTIR');
@@ -1079,9 +1185,11 @@
     }
     v.obj.rotation.y = v.yaw; syncOb(v); player.pos.copy(p);
   }
-  function startReload() { const w = cw(); if (veh || G.reload > 0 || w.ammo === w.mag || w.res <= 0) return; G.reload = w.reload; sound('click'); hud(); }
+  function startReload() { const w = cw(); if (veh || G.reload > 0 || w.ammo === w.mag || w.res <= 0) return; G.reload = w.reload;
+    if(MODE==='multi'&&room?.ws.readyState===1)room.ws.send('{"type":"reload"}');
+    sound('click'); hud(); }
   function throwGrenade() {
-    if(MODE==="duel")return;
+    if(onlineMode())return;
     if (veh) return vehSecondary();
     if (G.nades <= 0 || G.over || G.down > 0) return;
     G.nades--; hud();
@@ -1097,7 +1205,7 @@
     player.yaw -= dx * k; player.pitch = Math.max(-0.6, Math.min(0.9, player.pitch + dy * k * (OPT.invert ? -1 : 1)));
   }
   document.addEventListener('mousemove', e => { if (G.running) look(e.movementX || 0, e.movementY || 0); });
-  canvas.addEventListener('mousedown', e => { if (!G.running) return; if (MODE==='duel' && !locked && !touchMode) canvas.requestPointerLock?.()?.catch?.(()=>{});
+  canvas.addEventListener('mousedown', e => { if (!G.running) return; if (onlineMode() && !locked && !touchMode) canvas.requestPointerLock?.()?.catch?.(()=>{});
     if (e.button === 0) firing = true; if (e.button === 2) ads = true; });
   window.addEventListener('mouseup', e => { if (e.button === 2) ads = false; else firing = false; });
   canvas.addEventListener('wheel', e => { if (G.running && !veh) setWeapon(wi + (e.deltaY > 0 ? 1 : -1)); }, { passive: true });
@@ -1125,7 +1233,7 @@
   window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; firing = false; });
   function pause() {
     if (!G.running) return;
-    document.querySelector('[data-s="pause"] h2').textContent=MODE==='duel'?'Duel en cours · La partie continue':'Pause';
+    document.querySelector('[data-s="pause"] h2').textContent=onlineMode()?'Partie en ligne · La partie continue':'Pause';
     G.running = false; firing = false; ads = false; stickV.x = stickV.z = 0; menuRoot = 'pause'; show('pause');
     if (document.pointerLockElement && document.exitPointerLock) try { document.exitPointerLock(); } catch (e) { }
   }
@@ -1153,7 +1261,7 @@
     else if (b.dataset.diff) { OPT.diff = +b.dataset.diff; applyOpts(true); }
     else if (b.dataset.q) { OPT.quality = b.dataset.q; applyOpts(true); }
     else if (b.id === 'resume') go(null);
-    else if (b.id === 'restart' || b.id === 'again') { if(MODE==='duel'){toMain();lobby()}else go(MODE); }
+    else if (b.id === 'restart' || b.id === 'again') { if(onlineMode()){const m=MODE;toMain();lobby('',m)}else go(MODE); }
     else if (b.id === 'quit' || b.id === 'toMain') toMain();
   });
   $('oSens').addEventListener('input', e => { OPT.sens = e.target.value / 100; applyOpts(true); });
@@ -1336,7 +1444,7 @@
         if (mag > 0.12) {
           speed = (crouch ? 2.2 : ads ? 2.6 : run ? 7.2 : 4.4) * Math.min(1, mag);
           player.pos.addScaledVector(fwd, mz / Math.max(1, mag) * speed * dt).addScaledVector(right, mx / Math.max(1, mag) * speed * dt);
-          collide(player.pos, 0.38, null, MODE==='duel'?48:HALF);
+          collide(player.pos, 0.38, null, onlineMode()?48:HALF);
         }
         if (jumpY > 0 || jumpV > 0) { jumpV -= 18 * dt; jumpY += jumpV * dt; if (jumpY <= 0) { jumpY = jumpV = 0; sound('step'); } }
         player.pos.y = H(player.pos.x, player.pos.z) + jumpY;
@@ -1355,9 +1463,9 @@
       player.obj.rotation.y = player.yaw; animate(player.obj, 0, dt);
     } else { player.obj.position.copy(player.pos); player.obj.rotation.y = player.yaw; animate(player.obj, speed, dt); }
     G.recoil = Math.max(0, G.recoil - dt * 1.6); G.sinceHit += dt;
-    if (MODE==='duel') {
+    if (onlineMode()) {
       $('hurt').style.opacity = Math.max(0,+$('hurt').style.opacity-dt*1.4);
-      if(room?.active)duelTick(dt);
+      if(room?.active){if(MODE==='multi')multiTick(dt);else duelTick(dt);}
       return;
     }
     if (G.sinceHit > 5 && G.hp < 100 && G.hp > 0) { G.hp = Math.min(100, G.hp + 9 * dt); hud(); }
@@ -1436,7 +1544,7 @@
   }
 
   function vehHud() {   // boarding prompt, speed and altitude, touch buttons that only apply to machines
-    const near = MODE==='duel' || veh || G.down > 0 ? null : nearVeh();
+    const near = onlineMode() || veh || G.down > 0 ? null : nearVeh();
     $('prompt').textContent = near && !touchMode ? 'E — monter : ' + near.D.name : '';
     $('vinfo').textContent = veh ? 'Blindage ' + Math.max(0, Math.round(veh.hp / veh.D.hp * 100)) + ' % · ' + Math.round(Math.abs(veh.speed) * 3.6) + ' km/h' + (veh.D.kind === 'heli' || veh.D.kind === 'plane' ? ' · alt. ' + Math.round(veh.obj.position.y - H(veh.obj.position.x, veh.obj.position.z)) + ' m' : '') : '';
     $('tUse').style.display = veh || near ? 'block' : 'none'; $('tUse').textContent = veh ? 'SORTIR' : 'MONTER';
@@ -1471,6 +1579,7 @@ function tuneResolution(now) {
   function frame(now) {
     tuneResolution(now);
     const dt = Math.min(0.05, (now - last) / 1000); last = now; fit();
+    if (!G.running && room?.active && MODE==='multi')multiTick(dt);
     if (G.running) { update(dt); radarT += dt; if (radarT > 0.08) { radarT = 0; drawRadar(); vehHud(); loopsUpdate(); if (MODE === 'front') squadHud(); } }
     else if (eng && radarT !== -1) { radarT = -1; loopsUpdate(); }
     else if (!G.started) player.yaw += dt * 0.15;   // slow orbit behind the menu

@@ -1,0 +1,9 @@
+{
+  "name": "warlike-honor-multi",
+  "main": "worker.mjs",
+  "compatibility_date": "2027-01-02",
+  "workers_dev": true,
+  "observability": {"enabled": true, "traces": {"enabled": true}},
+  "durable_objects": {"bindings": [{"name": "ROOMS", "class_name": "HonorRoom"}]},
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["HonorRoom"]}]
+}

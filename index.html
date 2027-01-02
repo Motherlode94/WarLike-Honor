@@ -17,6 +17,7 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
 <style>
 #roomCode{font:bold 30px monospace;letter-spacing:.13em;color:var(--amber);user-select:text;display:block;margin:10px 0}
 #joinCode{display:block;color:var(--bone);font:20px monospace;padding:10px;background:#141912;border:1px solid #989e79;width:100%;max-width:290px;text-transform:uppercase;user-select:text}
+#multiRoster{list-style:none;padding:0;max-height:24vh;overflow:auto;margin:6px 0;font-size:15px}.teamA{color:#a7d6ff}.teamB{color:#f1a39b}#launchMulti:disabled{opacity:.45;cursor:default}
 #duelStatus{color:var(--amber);font-size:16px;margin:6px 0}
 #menu [hidden]{display:none!important}
 #touch.duelling :is(#tUse,#tWeap,#tNade){display:none!important}
@@ -72,6 +73,7 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
   <div id="cross"><i></i><i></i><i></i><i></i></div><div id="hit"></div>
   <canvas id="radar" width="120" height="120"></canvas>
   <div class="box" id="tl">
+    <div id="tlM" style="display:none"><div class="dim">Équipe · Alliés / Adversaires</div><div class="big stencil" id="multiScore"></div><div class="dim" id="multiClock"></div></div>
     <div id="tlD" style="display:none"><div class="dim">DUEL · ADVERSAIRE</div><div class="big stencil" id="enemyHP"></div></div>
     <div id="tlS"><div class="dim">Vague</div><div class="big stencil" id="wave">1</div><div class="dim"><span id="left">0</span> ennemis restants</div></div>
     <div id="tlF" style="display:none"><div class="dim">Renforts</div><div class="big stencil"><span id="tkA" style="color:#a9bb7a">80</span><span style="font-size:20px;opacity:.7"> contre </span><span id="tkE" style="color:#e0685c">80</span></div><div class="dim" id="objTxt">Objectif : secteur C</div></div>
@@ -176,6 +178,7 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
       <div class="seg"><button data-diff="0">Recrue</button><button data-diff="1">Soldat</button><button data-diff="2">Vétéran</button></div>
       <h2>Mode de jeu</h2>
       <div class="nav stencil">
+        <button id="openMulti">MULTIJOUEUR<small>2 à 10 joueurs · Équipes jusqu’à 5 contre 5</small></button>
         <button id="openDuel">DUEL EN LIGNE<small>1 contre 1 · Salon privé avec code</small></button>
         <button data-mode="surv">SURVIE<small>Seul contre des vagues d'ennemis de plus en plus nombreuses.</small></button>
         <button data-mode="front">LIGNE DE FRONT<small>Avec votre escouade, prenez les cinq secteurs de la carte.</small></button>
@@ -184,17 +187,19 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
     </div>
 
     <div class="screen" data-s="duel">
-      <h2>DUEL EN LIGNE · 1 CONTRE 1</h2>
-      <p>Fusil d’assaut · Trois impacts pour gagner. Le point rouge sur le radar indique ton adversaire.</p>
+      <h2 id="duelHeading">DUEL EN LIGNE · 1 CONTRE 1</h2>
+      <p id="duelDescription">Fusil d’assaut · Trois impacts pour gagner. Le point rouge sur le radar indique ton adversaire.</p>
       <div id="duelEntry">
         <div class="nav stencil"><button id="createDuel">CRÉER UN SALON</button></div>
-        <label for="joinCode">Ou entre le code de ton adversaire</label>
+        <label for="joinCode">Ou entre le code de ton salon</label>
         <input id="joinCode" maxlength="8" placeholder="8 CARACTÈRES" autocomplete="off" spellcheck="false">
         <div class="nav stencil"><button id="joinDuel">REJOINDRE</button></div>
       </div>
       <strong id="roomCode"></strong>
       <p id="duelStatus" role="status"></p>
+      <ul id="multiRoster" hidden aria-label="Joueurs du salon"></ul>
       <div class="nav stencil"><button id="readyDuel" hidden>JE SUIS PRÊT</button>
+        <button id="launchMulti" hidden disabled>LANCER LA PARTIE</button>
         <button class="back" id="exitDuel">‹ RETOUR</button></div>
     </div>
     <div class="screen" data-s="controls">
@@ -245,6 +250,6 @@ canvas#view{touch-action:none;position:fixed;inset:0;width:100%;height:100%;disp
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="game.js?v=duel1"></script>
+<script src="game.js?v=multi1"></script>
 </body>
 </html>

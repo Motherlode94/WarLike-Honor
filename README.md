@@ -6,6 +6,8 @@ Jeu de tir à la troisième personne, en 3D low-poly sur le thème de la guerre 
 
 ## Modes de jeu
 
+- **Multijoueur (bêta)** : salon privé de 2 à 10 joueurs, deux équipes équilibrées (jusqu’à 5 contre 5), manche d’élimination de six minutes.
+- **Duel en ligne** : salon privé de 2 joueurs (mode existant).
 - **Survie** : seul contre des vagues d'ennemis de plus en plus nombreuses.
 - **Ligne de front** : cinq secteurs (A à E) à capturer avec une escouade de quatre soldats et des renforts alliés. Victoire en tenant les cinq secteurs ou en épuisant les renforts ennemis.
 
@@ -91,3 +93,28 @@ python3 render_previews.py   # écrit models/apercu_modeles.png
 ## État
 
 Prototype. Les modèles sont provisoires (formes simples construites par code) et destinés à être remplacés par des modèles plus détaillés. Les personnages n'ont pas de squelette : l'animation de marche est faite par code dans le jeu.
+
+## Multijoueur (bêta 2–10)
+
+Créez un salon dans **Jouer → Multijoueur**, partagez le code à huit caractères, puis chaque joueur clique sur **Je suis prêt**. L'hôte lance la manche lorsque tout le monde est prêt. L'effectif peut varier de 2 à 10 (5 contre 5 au maximum). Les points verts/rouges du radar indiquent alliés/adversaires. Un joueur éliminé attend la fin de la manche; une déconnexion ne termine pas automatiquement la partie tant que les deux équipes ont des survivants.
+
+Le mode multijoueur de cette version utilise le fusil d'assaut. Le serveur fixe les équipes, la capacité, les dégâts, les munitions, la cadence et le résultat. Il contrôle les limites de déplacement, la portée et l'orientation; la collision exacte du tir est encore déterminée par le client (bêta privée, pas d'anti-triche compétitif). L'IA, les véhicules et les grenades restent en solo uniquement. Les salons sont éphémères, sans compte ni historique; pas de reconnexion en cours de manche.
+
+### Mise en service indépendante du duel
+
+Le Worker Cloudflare `warlike-honor-multi` possède un Durable Object par code. Le duel existant utilise son propre Worker et n'est pas modifié.
+
+Avant d'activer le menu sur le site en production, déployer ce nouveau Worker dans le compte Cloudflare WarLike, puis confirmer que `https://warlike-honor-multi.warlikeofficiel.workers.dev/health` renvoie `protocol: 1` et `maxPlayers: 10`. Le Worker accepte exclusivement l'origine du site Honor. La configuration et le code se trouvent dans `multiplayer/`. Avec Wrangler authentifié :
+
+```bash
+cd multiplayer
+npx wrangler deploy --config wrangler.jsonc
+```
+
+Ne pas déployer le frontend avant la validation du Worker. Commande de recette locale de la logique du salon :
+
+```bash
+node --test tests/multiplayer.test.mjs
+```
+
+Les tests couvrent les 10 places, le refus du 11e, la préparation, le lancement réservé à l'hôte, l'équilibre, la réplication, le rechargement, les déconnexions, le résultat et les délais. Une recette navigateur WebGL et un test sur Cloudflare restent nécessaires avant mise en production.
